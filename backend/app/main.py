@@ -45,6 +45,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="FraudShield API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware,
                    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173").split(","),
+                   allow_origin_regex=r"https://fraudshield[a-z0-9-]*\.vercel\.app",
                    allow_methods=["GET", "POST", "PATCH"], allow_headers=["Content-Type", "X-API-Key"])
 
 _hits: dict[str, deque] = defaultdict(deque)
