@@ -23,6 +23,9 @@ export default function App() {
   const [txs, setTxs] = useState([])
   const [alerts, setAlerts] = useState([])
   const [metrics, setMetrics] = useState(null)
+  const [datasets, setDatasets] = useState([])
+  const [analytics, setAnalytics] = useState(null)
+  const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -32,10 +35,11 @@ export default function App() {
 
   const load = useCallback(async () => {
     try {
-      const [s, t, a, m] = await Promise.all([
+      const [s, t, a, m, d, an] = await Promise.all([
         api('/api/stats'), api('/api/transactions?limit=50'),
-        api('/api/alerts?limit=50'), api('/api/model/metrics')])
-      setStats(s); setTxs(t); setAlerts(a); setMetrics(m); setError('')
+        api('/api/alerts?limit=50'), api('/api/model/metrics'),
+        api('/api/datasets'), api('/api/analytics')])
+      setStats(s); setTxs(t); setAlerts(a); setMetrics(m); setDatasets(d); setAnalytics(an); setError('')
     } catch (e) { setError(`Backend not reachable at ${API} — start it, then refresh. (${e.message})`) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -50,7 +54,7 @@ export default function App() {
   return <div className="shell">
     <aside>
       <h1>FraudShield</h1><p>Real-Time Fraud Detection<br/>& Risk Intelligence</p>
-      {['overview', 'transactions', 'alerts', 'model'].map(t =>
+      {['overview', 'transactions', 'alerts', 'model', 'datasets'].map(t =>
         <button key={t} className={tab === t ? 'nav on' : 'nav'} onClick={() => setTab(t)}>
           {t[0].toUpperCase() + t.slice(1)}{t === 'alerts' && stats ? ` (${stats.open_alerts} open)` : ''}</button>)}
       <button className="cta" disabled={busy} onClick={() => act(() =>
@@ -71,6 +75,12 @@ export default function App() {
             .map(([k, v]) => <div className="card" key={k}><span>{k}</span><strong>{v}</strong></div>)}
         </div>
         <section className="panel"><h3>Risk distribution</h3><Bars data={stats.by_risk_level} /></section>
+        {analytics && <section className="panel"><h3>By merchant</h3>
+          {analytics.merchants.slice(0, 6).map(m => <div className="bar-row" key={m.merchant}>
+            <span>{m.merchant}</span><span className="muted">{m.count} tx · avg risk {m.avg_risk}</span>
+            <b>{inr(m.amount)}</b></div>)}
+          <p className="muted">Decisions: {Object.entries(analytics.decisions).map(([k, v]) => `${k} ${v}`).join(' · ')}
+          {' '}· Sources: {Object.entries(analytics.sources).map(([k, v]) => `${k} ${v}`).join(' · ')}</p></section>}
         <section className="panel"><h3>Score a transaction (explainable)</h3>
           <form onSubmit={scoreTx} className="form">
             <label>Amount ₹<input type="number" min="1" value={form.amount}
@@ -98,14 +108,22 @@ export default function App() {
             <span>{r.feature}</span><b className={r.contribution > 0 ? 'bad' : 'good'}>
             {r.contribution > 0 ? '+' : ''}{r.contribution}</b><span className="muted">value {r.value}</span></div>)}
         </section>}
+        <div className="toolbar"><input aria-label="Search transactions" placeholder="Search merchant, card, risk…"
+          value={query} onChange={e => setQuery(e.target.value)} />
+          <button onClick={() => { const rows = [['id','amount','merchant','card_last4','risk_score','risk_level','decision','source'],
+            ...txs.map(t => [t.id,t.amount,t.merchant,t.card_last4,t.risk_score,t.risk_level,t.decision,t.source])]
+            const a = document.createElement('a')
+            a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' }))
+            a.download = 'fraudshield-transactions.csv'; a.click() }}>Export CSV</button>
+          <button onClick={load}>Refresh</button></div>
         <div className="table-wrap"><table><thead><tr><th>ID</th><th>Amount</th><th>Merchant</th>
           <th>Card</th><th>Score</th><th>Risk</th><th>Decision</th><th>Source</th></tr></thead>
-          <tbody>{txs.map(t => <tr key={t.id} onClick={() => act(async () =>
+          <tbody>{txs.filter(t => !query || JSON.stringify(t).toLowerCase().includes(query.toLowerCase())).map(t => <tr key={t.id} onClick={() => act(async () =>
             setSelected(await api(`/api/transactions/${t.id}`)))} title="Click for explanation">
             <td>{t.id}</td><td>{inr(t.amount)}</td><td>{t.merchant}</td><td>••{t.card_last4}</td>
             <td>{t.risk_score}</td><td><span className={`pill ${t.risk_level}`}>{t.risk_level}</span></td>
             <td>{t.decision}</td><td>{t.source}</td></tr>)}</tbody></table></div>
-        <p className="muted">Click any row for its explanation.</p>
+        <p className="muted">Select a row for its explanation.</p>
       </>}
 
       {tab === 'alerts' && <>
@@ -133,6 +151,15 @@ export default function App() {
             <td>{name}{name === metrics.best_model ? ' ★' : ''}</td><td>{m.precision}</td>
             <td>{m.recall}</td><td>{m.f1}</td><td>{m.pr_auc}</td></tr>)}</tbody></table></div>
         <section className="panel"><h3>Features</h3><p>{metrics.features.join(' · ')}</p></section>
+      </>}
+
+      {tab === 'datasets' && <>
+        <h2>Datasets</h2><p className="sub">Best Kaggle fraud datasets for this project. Downloads need a free Kaggle account.</p>
+        {datasets.map(d => <section className="panel" key={d.key}>
+          <h3><a href={d.url} target="_blank" rel="noreferrer">{d.name}</a></h3>
+          <p className="muted">{d.rows.toLocaleString('en-IN')} rows · fraud {(d.fraud_rate * 100).toFixed(2)}% · {d.type} · target <code>{d.target}</code></p>
+          <p>{d.best_for}</p><p className="muted">File: {d.file} · {d.licence}</p>
+        </section>)}
       </>}
     </main>
   </div>

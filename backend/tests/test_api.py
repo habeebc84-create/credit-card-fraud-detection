@@ -38,6 +38,10 @@ def test_flow():
         assert c.get("/api/transactions/999999").status_code == 404
         sim = c.post("/api/simulate", json={"count": 10}).json()
         assert sim["created"] == 10 and sim["high"] + sim["medium"] + sim["low"] == 10
+        assert len(c.get("/api/datasets").json()) == 5
+        an = c.get("/api/analytics").json()
+        assert an["merchants"] and an["decisions"] and len(an["by_hour"]) == 24
+        assert c.get("/api/activity").json()
         metrics = c.get("/api/model/metrics").json()
         assert metrics["best_model"] in metrics["models"]
         for m in metrics["models"].values():

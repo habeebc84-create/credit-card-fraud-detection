@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .datasets import DATASETS
 from .ml import MERCHANT_RISK, Scorer, sample_transaction
 from .models import Alert, Base, SessionLocal, Transaction, engine
 
@@ -194,3 +195,38 @@ def simulate(body: SimulateIn, db: Session = Depends(get_db)):
 @app.get("/api/model/metrics")
 def metrics():
     return scorer.metrics
+
+
+@app.get("/api/datasets")
+def datasets():
+    """Kaggle dataset registry (see docs/DATASETS.md)."""
+    return DATASETS
+
+
+@app.get("/api/analytics")
+def analytics(db: Session = Depends(get_db)):
+    """Merchant / decision / hour breakdowns for the dashboard."""
+    merchants = db.execute(select(Transaction.merchant, func.count(),
+                                  func.coalesce(func.sum(Transaction.amount), 0),
+                                  func.coalesce(func.avg(Transaction.risk_score), 0))
+                           .group_by(Transaction.merchant)
+                           .order_by(func.count().desc())).all()
+    decisions = dict(db.execute(select(Transaction.decision, func.count())
+                                .group_by(Transaction.decision)).all())
+    hours = dict(db.execute(select(Transaction.hour, func.count())
+                            .group_by(Transaction.hour)).all())
+    sources = dict(db.execute(select(Transaction.source, func.count())
+                              .group_by(Transaction.source)).all())
+    return {"merchants": [{"merchant": m, "count": c, "amount": round(float(a), 2),
+                           "avg_risk": round(float(r), 4)} for m, c, a, r in merchants],
+            "decisions": decisions, "by_hour": {str(h): hours.get(h, 0) for h in range(24)},
+            "sources": sources}
+
+
+@app.get("/api/activity")
+def activity(limit: int = Query(default=20, ge=1, le=100), db: Session = Depends(get_db)):
+    """Recent activity feed: newest transactions and alert state."""
+    txs = db.scalars(select(Transaction).order_by(Transaction.id.desc()).limit(limit))
+    return [{"id": t.id, "at": t.created_at.isoformat() if t.created_at else None,
+             "text": f"Transaction #{t.id} {t.merchant} scored {t.risk_score} ({t.risk_level}) via {t.source}"}
+            for t in txs]
