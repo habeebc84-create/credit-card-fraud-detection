@@ -1,0 +1,44 @@
+import os
+import sys
+from pathlib import Path
+
+os.environ["DATABASE_URL"] = "sqlite:///./test_fraudshield.db"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from app.main import app  # noqa: E402
+
+HIGH_RISK = {"amount": 95000, "hour": 2, "merchant": "crypto", "country": "US",
+             "country_mismatch": True, "new_device": True, "velocity_1h": 12,
+             "distance_km": 9000, "card_age_days": 5, "failed_attempts": 5,
+             "is_international": True, "card_last4": "4242"}
+LOW_RISK = {"amount": 450, "hour": 13, "merchant": "grocery", "country": "IN",
+            "velocity_1h": 0, "distance_km": 3, "card_age_days": 1500, "card_last4": "1111"}
+
+
+def test_flow():
+    with TestClient(app) as c:
+        assert c.get("/health").json()["status"] == "ok"
+        hi = c.post("/api/transactions", json=HIGH_RISK)
+        assert hi.status_code == 201, hi.text
+        body = hi.json()
+        assert body["risk_level"] in ("medium", "high") and body["risk_score"] > 0.4
+        assert body["explanation"]["reasons"], "explanation must give reasons"
+        lo = c.post("/api/transactions", json=LOW_RISK).json()
+        assert lo["risk_score"] < body["risk_score"]
+        assert c.post("/api/transactions", json={**LOW_RISK, "amount": -5}).status_code == 422
+        assert c.post("/api/transactions", json={**LOW_RISK, "card_last4": "42"}).status_code == 422
+        stats = c.get("/api/stats").json()
+        assert stats["total_transactions"] >= 122  # 120 seed + 2 posted
+        alerts = c.get("/api/alerts?status=open").json()
+        assert alerts, "high-risk transaction must create an alert"
+        patched = c.patch(f"/api/alerts/{alerts[0]['id']}",
+                          json={"status": "resolved", "note": "checked"})
+        assert patched.json()["status"] == "resolved"
+        assert c.get("/api/transactions/999999").status_code == 404
+        sim = c.post("/api/simulate", json={"count": 10}).json()
+        assert sim["created"] == 10 and sim["high"] + sim["medium"] + sim["low"] == 10
+        metrics = c.get("/api/model/metrics").json()
+        assert metrics["best_model"] in metrics["models"]
+        for m in metrics["models"].values():
+            assert 0 <= m["pr_auc"] <= 1

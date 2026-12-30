@@ -1,0 +1,196 @@
+"""FraudShield API — real-time fraud scoring, alerts, investigation.
+
+Run:  uvicorn app.main:app --reload --port 8000   (from backend/)
+Docs: http://localhost:8000/docs
+"""
+from __future__ import annotations
+
+import os
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+
+import numpy as np
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .ml import MERCHANT_RISK, Scorer, sample_transaction
+from .models import Alert, Base, SessionLocal, Transaction, engine
+
+scorer: Scorer | None = None
+API_KEY = os.getenv("API_KEY", "")  # if set, writes require X-API-Key
+HIGH, MEDIUM = 0.70, 0.40
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global scorer
+    Base.metadata.create_all(engine)
+    scorer = Scorer()  # trains + saves model on first run if missing
+    with SessionLocal() as db:
+        if db.scalar(select(func.count()).select_from(Transaction)) == 0:
+            rng = np.random.default_rng(7)
+            batch = [sample_transaction(rng) for _ in range(120)]
+            for tx, sc in zip(batch, scorer.score_many(batch)):
+                _persist(db, tx, source="seed", score=sc)
+            db.commit()
+    yield
+
+
+app = FastAPI(title="FraudShield API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware,
+                   allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173").split(","),
+                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["Content-Type", "X-API-Key"])
+
+_hits: dict[str, deque] = defaultdict(deque)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    # Simple per-IP rate limit (60/min) + security headers.
+    now, q = time.time(), _hits[request.client.host if request.client else "?"]
+    while q and q[0] < now - 60:
+        q.popleft()
+    if len(q) >= 120:
+        return JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
+    q.append(now)
+    resp = await call_next(request)
+    resp.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                         "Referrer-Policy": "no-referrer"})
+    return resp
+
+
+def get_db():
+    with SessionLocal() as db:
+        yield db
+
+
+def require_key(x_api_key: str = Header(default="")):
+    if API_KEY and x_api_key != API_KEY:
+        raise HTTPException(401, "Invalid or missing API key")
+
+
+class TxIn(BaseModel):
+    amount: float = Field(gt=0, le=1_000_000)
+    hour: int = Field(ge=0, le=23)
+    merchant: str = Field(min_length=1, max_length=40)
+    country: str = Field(default="IN", min_length=2, max_length=2)
+    country_mismatch: bool = False
+    new_device: bool = False
+    velocity_1h: int = Field(default=0, ge=0, le=200)
+    distance_km: float = Field(default=0, ge=0, le=40000)
+    card_age_days: int = Field(default=365, ge=0, le=20000)
+    failed_attempts: int = Field(default=0, ge=0, le=50)
+    is_international: bool = False
+    card_last4: str = Field(default="0000", pattern=r"^\d{4}$")
+
+
+class SimulateIn(BaseModel):
+    count: int = Field(default=20, ge=1, le=200)
+
+
+class AlertPatch(BaseModel):
+    status: str = Field(pattern=r"^(open|investigating|resolved|dismissed)$")
+    note: str = Field(default="", max_length=300)
+
+
+def _level(score: float) -> tuple[str, str]:
+    return ("high", "block") if score >= HIGH else ("medium", "review") if score >= MEDIUM else ("low", "approve")
+
+
+def _persist(db: Session, tx: dict, source: str, score: float | None = None) -> Transaction:
+    tx = {**tx, "merchant_risk": tx.get("merchant_risk", MERCHANT_RISK.get(tx["merchant"].lower(), 0.3))}
+    score = scorer.score(tx) if score is None else score
+    level, decision = _level(score)
+    row = Transaction(**{k: tx[k] for k in Transaction.__table__.columns.keys()
+                         if k in tx and k not in ("id", "created_at")},
+                      risk_score=round(score, 4), risk_level=level, decision=decision, source=source)
+    db.add(row)
+    db.flush()
+    if level in ("high", "medium"):
+        db.add(Alert(transaction_id=row.id))
+    return row
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model": scorer.model_name if scorer else None}
+
+
+@app.get("/api/stats")
+def stats(db: Session = Depends(get_db)):
+    total = db.scalar(select(func.count()).select_from(Transaction)) or 0
+    by_level = dict(db.execute(select(Transaction.risk_level, func.count())
+                               .group_by(Transaction.risk_level)).all())
+    open_alerts = db.scalar(select(func.count()).select_from(Alert).where(Alert.status == "open")) or 0
+    blocked_amount = db.scalar(select(func.coalesce(func.sum(Transaction.amount), 0))
+                               .where(Transaction.decision == "block")) or 0
+    avg = db.scalar(select(func.coalesce(func.avg(Transaction.risk_score), 0))) or 0
+    return {"total_transactions": total, "by_risk_level": by_level, "open_alerts": open_alerts,
+            "blocked_amount": round(float(blocked_amount), 2), "avg_risk_score": round(float(avg), 4),
+            "model": scorer.model_name, "data_note": "Seed/simulated rows are synthetic demo data."}
+
+
+@app.get("/api/transactions")
+def list_transactions(risk: str | None = Query(default=None, pattern=r"^(low|medium|high)$"),
+                      limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
+    q = select(Transaction).order_by(Transaction.id.desc()).limit(limit)
+    if risk:
+        q = q.where(Transaction.risk_level == risk)
+    return [t.to_dict() for t in db.scalars(q)]
+
+
+@app.post("/api/transactions", status_code=201, dependencies=[Depends(require_key)])
+def create_transaction(tx: TxIn, db: Session = Depends(get_db)):
+    row = _persist(db, tx.model_dump(), source="api")
+    db.commit()
+    return {**row.to_dict(), "explanation": scorer.explain(row.to_dict())}
+
+
+@app.get("/api/transactions/{tx_id}")
+def get_transaction(tx_id: int, db: Session = Depends(get_db)):
+    row = db.get(Transaction, tx_id)
+    if not row:
+        raise HTTPException(404, "Transaction not found")
+    return {**row.to_dict(), "explanation": scorer.explain(row.to_dict())}
+
+
+@app.get("/api/alerts")
+def list_alerts(status: str | None = Query(default=None, pattern=r"^(open|investigating|resolved|dismissed)$"),
+                limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
+    q = select(Alert).order_by(Alert.id.desc()).limit(limit)
+    if status:
+        q = q.where(Alert.status == status)
+    return [a.to_dict() for a in db.scalars(q)]
+
+
+@app.patch("/api/alerts/{alert_id}", dependencies=[Depends(require_key)])
+def patch_alert(alert_id: int, body: AlertPatch, db: Session = Depends(get_db)):
+    alert = db.get(Alert, alert_id)
+    if not alert:
+        raise HTTPException(404, "Alert not found")
+    alert.status, alert.note = body.status, body.note
+    db.commit()
+    return alert.to_dict()
+
+
+@app.post("/api/simulate", dependencies=[Depends(require_key)])
+def simulate(body: SimulateIn, db: Session = Depends(get_db)):
+    rng = np.random.default_rng()
+    batch = [sample_transaction(rng) for _ in range(body.count)]
+    rows = [_persist(db, tx, source="simulate", score=sc)
+            for tx, sc in zip(batch, scorer.score_many(batch))]
+    db.commit()
+    return {"created": len(rows),
+            "high": sum(r.risk_level == "high" for r in rows),
+            "medium": sum(r.risk_level == "medium" for r in rows),
+            "low": sum(r.risk_level == "low" for r in rows)}
+
+
+@app.get("/api/model/metrics")
+def metrics():
+    return scorer.metrics

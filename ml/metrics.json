@@ -1,0 +1,39 @@
+{
+  "best_model": "random_forest",
+  "models": {
+    "logistic_regression": {
+      "precision": 0.5891,
+      "recall": 0.9744,
+      "f1": 0.7343,
+      "pr_auc": 0.9296
+    },
+    "random_forest": {
+      "precision": 0.9672,
+      "recall": 0.7564,
+      "f1": 0.8489,
+      "pr_auc": 0.9553
+    },
+    "xgboost": {
+      "precision": 0.8537,
+      "recall": 0.8974,
+      "f1": 0.875,
+      "pr_auc": 0.954
+    }
+  },
+  "features": [
+    "amount",
+    "hour",
+    "merchant_risk",
+    "country_mismatch",
+    "new_device",
+    "velocity_1h",
+    "distance_km",
+    "card_age_days",
+    "failed_attempts",
+    "is_international"
+  ],
+  "train_rows": 6000,
+  "test_rows": 2000,
+  "fraud_rate": 0.0389,
+  "data": "synthetic (seeded generator in backend/app/ml.py) \u2014 not real bank data"
+}
