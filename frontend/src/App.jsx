@@ -49,22 +49,22 @@ export default function App() {
 
   return <div className="shell">
     <aside>
-      <h1>🛡️ FraudShield</h1><p>Real-Time Fraud Detection<br/>& Risk Intelligence</p>
+      <h1>FraudShield</h1><p>Real-Time Fraud Detection<br/>& Risk Intelligence</p>
       {['overview', 'transactions', 'alerts', 'model'].map(t =>
         <button key={t} className={tab === t ? 'nav on' : 'nav'} onClick={() => setTab(t)}>
           {t[0].toUpperCase() + t.slice(1)}{t === 'alerts' && stats ? ` (${stats.open_alerts} open)` : ''}</button>)}
       <button className="cta" disabled={busy} onClick={() => act(() =>
         api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }))}>
-        {busy ? 'Working…' : '▶ Simulate 25 transactions'}</button>
-      <small>Demo data is synthetic. Model: {stats?.model || '…'}</small>
+        {busy ? 'Working…' : 'Simulate 25 transactions'}</button>
+      <small><span className="live-dot"/>Live API · demo data is synthetic. Model: {stats?.model || '…'}</small>
     </aside>
 
     <main>
       {error && <div className="alert-box" role="alert">{error}</div>}
-      {!stats && !error && <p className="muted">Loading live data from the API…</p>}
+      {!stats && !error && <div className="skeleton" aria-label="Loading"><div/><div/><div/></div>}
 
       {tab === 'overview' && stats && <>
-        <h2>Analytics dashboard</h2>
+        <h2>Overview</h2><p className="sub">Transactions scored by the model, alerts waiting for review.</p>
         <div className="cards">
           {[['Transactions scored', stats.total_transactions], ['Open alerts', stats.open_alerts],
             ['Blocked amount', inr(stats.blocked_amount)], ['Avg risk score', stats.avg_risk_score]]
@@ -90,7 +90,7 @@ export default function App() {
       </>}
 
       {tab === 'transactions' && <>
-        <h2>Transaction monitoring</h2>
+        <h2>Transactions</h2><p className="sub">Newest first. Select a row to see why it scored that way.</p>
         {selected?.explanation && <section className="panel explain">
           <h3>Why tx #{selected.id} scored {selected.risk_score} ({selected.risk_level} → {selected.decision})</h3>
           <p className="muted">Method: {selected.explanation.method} · model: {selected.explanation.model}</p>
@@ -109,7 +109,7 @@ export default function App() {
       </>}
 
       {tab === 'alerts' && <>
-        <h2>Fraud investigation — alerts</h2>
+        <h2>Alerts</h2><p className="sub">Medium and high risk transactions that need a decision.</p>
         {alerts.length === 0 && <p className="muted">No alerts yet. Simulate transactions to generate some.</p>}
         {alerts.map(a => <section className="panel alert-row" key={a.id}>
           <div><b>Alert #{a.id}</b> · tx #{a.transaction_id} · {inr(a.transaction?.amount)} ·
@@ -124,7 +124,7 @@ export default function App() {
       </>}
 
       {tab === 'model' && metrics && <>
-        <h2>Model performance</h2>
+        <h2>Model</h2>
         <p className="muted">{metrics.data}. Train {metrics.train_rows} / test {metrics.test_rows} rows,
           fraud rate {metrics.fraud_rate}. Best model: <b>{metrics.best_model}</b> (by PR-AUC).</p>
         <div className="table-wrap"><table><thead><tr><th>Model</th><th>Precision</th><th>Recall</th>

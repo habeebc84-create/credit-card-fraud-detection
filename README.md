@@ -88,6 +88,17 @@ Input is validated server-side (amount > 0, hour 0–23, card_last4 = 4 digits�
 rate-limited per IP, CORS-restricted, security headers on every response,
 secrets only via env vars (`.env.example`, never committed).
 
+## Kaggle datasets
+
+Best 5 fraud datasets on Kaggle (ULB, IEEE-CIS, Sparkov, PaySim, IBM TabFormer)
+are registered in `backend/app/datasets.py` with links, sizes and licences —
+see [docs/DATASETS.md](docs/DATASETS.md). Train on the real ULB data:
+
+```bash
+# put creditcard.csv from Kaggle into data/, then:
+cd backend && python train_kaggle.py
+```
+
 ## Tests
 
 ```bash
