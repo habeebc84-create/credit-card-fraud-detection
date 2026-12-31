@@ -23,7 +23,8 @@ export function parsePaymentText(raw) {
     .map(m => parseFloat(m[1].replaceAll(',', '')))
     .filter(v => v >= 10 && v <= 1000000)
   const amounts = labelled.length ? labelled : plain
-  if (amounts.length) out.amount = Math.round(Math.max(...amounts))
+  // Transaction amount is usually first labelled amount; balance comes later.
+  if (amounts.length) out.amount = Math.round(labelled.length ? labelled[0] : Math.max(...amounts))
 
   // Merchant category by keyword
   for (const [cat, words] of Object.entries(MERCHANTS)) {
@@ -34,7 +35,9 @@ export function parsePaymentText(raw) {
   if (paidTo) out.payee = paidTo[1].trim().replace(/\s+(on|at|via|upi).*$/i, '')
 
   // Card last 4: ••••1234, xx1234, ending 1234
-  const card = text.match(/(?:\*{2,}|•{2,}|x{2,}|ending(?: in)?\s*|card\s*(?:no\.?)?\s*[:#]?\s*)([0-9]{4})\b/i)
+  const card = text.match(/ending(?: in)?\s*([0-9]{4})\b/i)
+    || text.match(/card\s*(?:no\.?)?\s*[:#xX*•\s]*([0-9]{4})\b/i)
+    || text.match(/(?:\*{2,}|•{2,}|x{2,})([0-9]{4})\b/i)
   if (card) out.card_last4 = card[1]
 
   // Hour from time like 2:42 pm / 14:42
@@ -52,7 +55,29 @@ export function parsePaymentText(raw) {
   if (/(fail|failed|declined|rejected)/i.test(text)) out.status = 'failed'
   const ref = text.match(/(?:upi ref|ref(?:erence)?(?: no\.?| id)?|txn id|transaction id)[:\s#]*([A-Za-z0-9]{6,})/i)
   if (ref) out.reference = ref[1]
-  out.raw = text.slice(0, 600)
+  // Whole-details extraction
+  const bank = text.match(/\b(HDFC|SBI|ICICI|Axis|Kotak|PNB|Bank of Baroda|Canara|Union Bank|IDFC|Yes Bank|Paytm|PhonePe|Google Pay|GPay|Amazon Pay)\b/i)
+  if (bank) out.bank_app = bank[1]
+  if (/\bupi\b/i.test(text)) out.mode = 'UPI'
+  else if (/net ?banking|imps|neft|rtgs/i.test(text)) out.mode = 'Bank transfer'
+  else if (/credit card/i.test(text)) out.mode = 'Credit card'
+  else if (/debit card|\bcard\b/i.test(text)) out.mode = 'Debit card'
+  else if (/wallet/i.test(text)) out.mode = 'Wallet'
+  if (/\b(debited|debit|paid|sent|payment)\b/i.test(text)) out.type = 'Debit / Paid'
+  if (/\b(credited|credit|received)\b/i.test(text)) out.type = 'Credit / Received'
+  const date = text.match(/\b(\d{1,2}[-\/ ](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\/ ]\d{2,4}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})\b/i)
+  if (date) out.date = date[1]
+  const timeFull = text.match(/\b(\d{1,2}[:.]\d{2}(?::\d{2})?\s*(?:am|pm)?)\b/i)
+  if (timeFull) out.time = timeFull[1].toUpperCase()
+  const from = text.match(/(?:from|sender|debited from)[:\s]+([A-Za-z][A-Za-z .&]{2,30})/i)
+  if (from) out.from = from[1].trim()
+  const acct = text.match(/(?:a\/c|account|acct)(?:\s*(?:no\.?|number))?[:\s#xX*•]*([0-9]{4})\b/i)
+  if (acct) out.account_last4 = acct[1]
+  const bal = text.match(/(?:balance|bal|available)[:\s]*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)/i)
+  if (bal) out.balance = Math.round(parseFloat(bal[1].replaceAll(',', '')))
+  const upiId = text.match(/\b([a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,})\b/)
+  if (upiId) out.upi_id = upiId[1]
+  out.raw = text.slice(0, 800)
   return out
 }
 
@@ -69,3 +94,4 @@ export async function extractFromScreenshot(file, onProgress) {
     await worker.terminate()
   }
 }
+// (parser extended in parsePaymentText below via wrapper)

@@ -439,7 +439,7 @@ export default function App() {
       {showAdd && <div className="modal-back" onClick={() => setShowAdd(false)}>
         <section className="panel modal" role="dialog" aria-label="Add transaction"
           onClick={e => e.stopPropagation()}>
-          <div className="row modal-head"><h3>Add transaction</h3>
+          <div className="row modal-head"><h3>Add transaction</h3><p className="muted modal-sub">Send money, extract a payment screenshot, or enter details — every transaction is fraud-checked and anomaly-marked.</p>
             <button aria-label="Close" onClick={() => setShowAdd(false)}>✕</button></div>
           <p className="muted">Scored instantly by the model, saved to the database, alert created if risky.</p>
           <div className="row presets">
@@ -523,8 +523,13 @@ export default function App() {
             {ocrPct != null && <p className="muted">Reading screenshot… {ocrPct}%</p>}
             {extracted && <div className="extracted">
               {[['Amount', extracted.amount ? inr(extracted.amount) : null],
-                ['Merchant', extracted.merchant], ['Payee', extracted.payee],
-                ['Hour', extracted.hour], ['Card', extracted.card_last4],
+                ['Type', extracted.type], ['Mode', extracted.mode],
+                ['Bank / App', extracted.bank_app], ['Merchant', extracted.merchant],
+                ['Payee', extracted.payee], ['From', extracted.from],
+                ['UPI ID', extracted.upi_id], ['Date', extracted.date],
+                ['Time', extracted.time], ['Hour', extracted.hour],
+                ['Card', extracted.card_last4], ['Account', extracted.account_last4],
+                ['Balance', extracted.balance ? inr(extracted.balance) : null],
                 ['Status', extracted.status], ['Reference', extracted.reference]]
                 .filter(([, v]) => v != null && v !== '')
                 .map(([k, v]) => <span className="chip" key={k}>{k}: <b>{v}</b></span>)}
