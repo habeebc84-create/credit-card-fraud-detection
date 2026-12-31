@@ -161,15 +161,13 @@ export default function App() {
             .map(([k, v], i) => <div className="card rise" key={k}
               style={{ animationDelay: `${i * 70}ms` }}><span>{k}</span><strong>{v}</strong></div>)}
         </div>
-        <div className="grid2">
+        <div className="bento">
+          <section className="panel rise bento-wide"><h3>Risk score trend — recent transactions</h3>
+            <ScoreTrend txs={txs} /></section>
           <section className="panel rise"><h3>Risk distribution</h3>
             <Donut data={stats.by_risk_level} title="Risk distribution" /></section>
           <section className="panel rise"><h3>Decisions</h3>
             <Donut data={analytics?.decisions} title="Decisions" /></section>
-        </div>
-        <section className="panel rise"><h3>Risk score trend — recent transactions</h3>
-          <ScoreTrend txs={txs} /></section>
-        <div className="grid2">
           <section className="panel rise"><h3>Transactions by hour</h3>
             <HourChart byHour={analytics?.by_hour} />
             <p className="muted">Hour of day (0–23), all scored transactions.</p></section>
@@ -178,7 +176,7 @@ export default function App() {
             <ul className="activity">{activity.map(a =>
               <li key={a.id}>{a.text}</li>)}</ul></section>
         </div>
-        {analytics && <section className="panel"><h3>Transactions by merchant (all)</h3>
+        <div className="grid2">{analytics && <section className="panel"><h3>Transactions by merchant (all)</h3>
           {analytics.merchants.map(m => <div className="bar-row" key={m.merchant}>
             <span>{m.merchant}</span>
             <div className="bar-track"><div className="bar merchant" style={{
@@ -209,7 +207,7 @@ export default function App() {
               .map(([k, label]) => <label key={k} className="check"><input type="checkbox" checked={form[k]}
                 onChange={e => setForm({ ...form, [k]: e.target.checked })} />{label}</label>)}
             <button className="cta" disabled={!!busy}>{busy === 'Scoring…' ? 'Scoring…' : 'Score transaction'}</button>
-          </form></section>
+          </form></section></div>
       </>}
 
       {tab === 'transactions' && <>
@@ -257,7 +255,7 @@ export default function App() {
       {tab === 'alerts' && <>
         <h2>Alerts</h2><p className="sub">Medium and high risk transactions that need a decision.</p>
         {alerts.length === 0 && <p className="muted">No alerts yet. Simulate transactions to generate some.</p>}
-        {alerts.map(a => <section className="panel alert-row" key={a.id}>
+        <div className="grid2">{alerts.map(a => <section className="panel alert-row" key={a.id}>
           <div><b>Alert #{a.id}</b> · tx #{a.transaction_id} · {inr(a.transaction?.amount)} ·
             score {fmtScore(a.transaction?.risk_score)} · <span className={`pill ${a.transaction?.risk_level}`}>
             {a.transaction?.risk_level}</span> · status <b>{a.status}</b>
@@ -267,30 +265,30 @@ export default function App() {
               api(`/api/alerts/${a.id}`, { method: 'PATCH',
                 body: JSON.stringify({ status: s, note: `Marked ${s} from dashboard` }) }),
               'Updating…', `Alert #${a.id} marked ${s}.`)}>{s}</button>)}</div>
-        </section>)}
+        </section>)}</div>
       </>}
 
       {tab === 'model' && metrics && <>
         <h2>Model</h2>
         <p className="muted">{metrics.data}. Train {metrics.train_rows} / test {metrics.test_rows} rows,
           fraud rate {metrics.fraud_rate}. Best model: <b>{human(metrics.best_model)}</b> (by PR-AUC). Note the trade-off: the best PR-AUC model can still miss more fraud (lower recall) than another model — check both columns.</p>
-        <div className="table-wrap"><table><thead><tr><th>Model</th><th>Precision</th><th>Recall</th>
+        <div className="grid2"><div className="table-wrap"><table><thead><tr><th>Model</th><th>Precision</th><th>Recall</th>
           <th>F1</th><th>PR-AUC</th></tr></thead><tbody>
           {Object.entries(metrics.models).map(([name, m]) => <tr key={name}>
             <td>{human(name)}{name === metrics.best_model ? ' ★' : ''}</td><td>{Number(m.precision).toFixed(4)}</td>
             <td>{Number(m.recall).toFixed(4)}</td><td>{Number(m.f1).toFixed(4)}</td><td>{Number(m.pr_auc).toFixed(4)}</td></tr>)}</tbody></table></div>
         <section className="panel rise"><h3>Model comparison</h3>
           <MetricBars models={metrics.models} best={metrics.best_model} /></section>
-        <section className="panel"><h3>Features</h3><p>{metrics.features.map(human).join(' · ')}</p></section>
+        </div><section className="panel"><h3>Features</h3><p>{metrics.features.map(human).join(' · ')}</p></section>
       </>}
 
       {tab === 'datasets' && <>
         <h2>Datasets</h2><p className="sub">Best Kaggle fraud datasets for this project. Downloads need a free Kaggle account.</p>
-        {datasets.map(d => <section className="panel" key={d.key}>
+        <div className="grid2">{datasets.map(d => <section className="panel" key={d.key}>
           <h3><a href={d.url} target="_blank" rel="noreferrer">{d.name}</a></h3>
           <p className="muted">{d.rows.toLocaleString('en-IN')} rows · fraud {(d.fraud_rate * 100).toFixed(2)}% · {d.type} · target <code>{d.target}</code></p>
           <p>{d.best_for}</p><p className="muted">File: {d.file} · {d.licence}</p>
-        </section>)}
+        </section>)}</div>
       </>}
       {tab === 'watchlist' && <>
         <h2>Watchlist</h2><p className="sub">Cards and merchants here get +0.35 risk score automatically.</p>
