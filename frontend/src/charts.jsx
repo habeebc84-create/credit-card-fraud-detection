@@ -1,0 +1,100 @@
+import { useEffect, useRef, useState } from 'react'
+
+export function useCountUp(value, ms = 700) {
+  const [shown, setShown] = useState(0)
+  const prev = useRef(0)
+  useEffect(() => {
+    const from = prev.current, to = Number(value) || 0
+    if (from === to) { setShown(to); return }
+    let raf, t0
+    const step = t => {
+      if (!t0) t0 = t
+      const p = Math.min(1, (t - t0) / ms)
+      const eased = 1 - Math.pow(1 - p, 3)
+      setShown(from + (to - from) * eased)
+      if (p < 1) raf = requestAnimationFrame(step)
+      else prev.current = to
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [value, ms])
+  return shown
+}
+
+export function Count({ value, format = v => Math.round(v).toLocaleString('en-IN') }) {
+  return <>{format(useCountUp(value))}</>
+}
+
+const COLORS = { low: '#12b76a', medium: '#f79009', high: '#f04438',
+  approve: '#12b76a', review: '#f79009', block: '#f04438' }
+
+export function Donut({ data, title }) {
+  const entries = Object.entries(data || {}).filter(([, v]) => v > 0)
+  const total = Math.max(1, entries.reduce((s, [, v]) => s + v, 0))
+  const R = 52, C = 2 * Math.PI * R
+  let offset = 0
+  return <div className="donut-wrap">
+    <svg viewBox="0 0 140 140" className="donut" role="img" aria-label={title}>
+      <circle cx="70" cy="70" r={R} fill="none" stroke="#eeece6" strokeWidth="18" />
+      {entries.map(([k, v]) => {
+        const frac = v / total
+        const el = <circle key={k} cx="70" cy="70" r={R} fill="none"
+          stroke={COLORS[k] || '#0f766e'} strokeWidth="18"
+          strokeDasharray={`${frac * C} ${C}`} strokeDashoffset={-offset * C}
+          transform="rotate(-90 70 70)" className="donut-seg">
+          <title>{k}: {v}</title></circle>
+        offset += frac
+        return el
+      })}
+      <text x="70" y="67" textAnchor="middle" className="donut-total">{total}</text>
+      <text x="70" y="85" textAnchor="middle" className="donut-label">total</text>
+    </svg>
+    <ul className="legend">{entries.map(([k, v]) =>
+      <li key={k}><span className="swatch" style={{ background: COLORS[k] || '#0f766e' }} />
+        {k} <b>{v}</b> <span className="muted">({Math.round(v / total * 100)}%)</span></li>)}</ul>
+  </div>
+}
+
+export function ScoreTrend({ txs }) {
+  const pts = [...(txs || [])].slice(0, 40).reverse()
+  if (pts.length < 2) return <p className="muted">Not enough transactions yet.</p>
+  const W = 640, H = 170, pad = 26
+  const x = i => pad + i * (W - pad * 2) / (pts.length - 1)
+  const y = s => H - pad - s * (H - pad * 2)
+  const line = pts.map((t, i) => `${x(i)},${y(t.risk_score)}`).join(' ')
+  const area = `${pad},${H - pad} ${line} ${x(pts.length - 1)},${H - pad}`
+  return <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img"
+    aria-label="Risk score of recent transactions">
+    {[0.25, 0.5, 0.75].map(g => <g key={g}>
+      <line x1={pad} x2={W - pad} y1={y(g)} y2={y(g)} className="grid" />
+      <text x={2} y={y(g) + 4} className="axis">{g}</text></g>)}
+    <polygon points={area} className="area" />
+    <polyline points={line} className="line" />
+    {pts.map((t, i) => <circle key={t.id} cx={x(i)} cy={y(t.risk_score)} r="3.2"
+      fill={COLORS[t.risk_level]} className="dot">
+      <title>#{t.id} {t.merchant} score {t.risk_score}</title></circle>)}
+    <text x={pad} y={H - 6} className="axis">older</text>
+    <text x={W - pad} y={H - 6} textAnchor="end" className="axis">newest</text>
+  </svg>
+}
+
+export function HourChart({ byHour }) {
+  const vals = Array.from({ length: 24 }, (_, h) => byHour?.[String(h)] || 0)
+  const max = Math.max(1, ...vals)
+  return <div className="hours" role="img" aria-label="Transactions by hour of day">
+    {vals.map((v, h) => <div key={h} className="hour" title={`${h}:00 — ${v} tx`}>
+      <div className="hour-bar" style={{ height: `${Math.max(3, v / max * 100)}%`,
+        transitionDelay: `${h * 22}ms` }} />
+      {h % 6 === 0 && <span>{h}</span>}</div>)}
+  </div>
+}
+
+export function MetricBars({ models, best }) {
+  const names = Object.keys(models || {})
+  return <div className="bars">{names.map(name => <div key={name} className="bar-row">
+    <span>{name}{name === best ? ' ★' : ''}</span>
+    <div className="bar-track"><div className="bar metric"
+      style={{ width: `${(models[name].pr_auc || 0) * 100}%` }} /></div>
+    <b>{models[name].pr_auc}</b></div>)}
+    <p className="muted">PR-AUC by model (higher is better).</p></div>
+}

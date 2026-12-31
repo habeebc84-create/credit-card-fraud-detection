@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Count, Donut, HourChart, MetricBars, ScoreTrend } from './charts.jsx'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 const inr = n => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -29,20 +30,38 @@ export default function App() {
   const [selected, setSelected] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [activity, setActivity] = useState([])
+  const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
     country_mismatch: true, new_device: true, velocity_1h: 9, distance_km: 7200,
     card_age_days: 12, failed_attempts: 4, is_international: true, card_last4: '4242' })
 
   const load = useCallback(async () => {
+    const t0 = performance.now()
     try {
-      const [s, t, a, m, d, an] = await Promise.all([
+      const [s, t, a, m, d, an, act2] = await Promise.all([
         api('/api/stats'), api('/api/transactions?limit=50'),
         api('/api/alerts?limit=50'), api('/api/model/metrics'),
-        api('/api/datasets'), api('/api/analytics')])
-      setStats(s); setTxs(t); setAlerts(a); setMetrics(m); setDatasets(d); setAnalytics(an); setError('')
-    } catch (e) { setError(`Backend not reachable at ${API} — start it, then refresh. (${e.message})`) }
+        api('/api/datasets'), api('/api/analytics'), api('/api/activity?limit=8')])
+      setStats(s); setTxs(t); setAlerts(a); setMetrics(m); setDatasets(d); setAnalytics(an)
+      setActivity(act2); setError('')
+      setStatus({ state: 'online', ms: Math.round(performance.now() - t0), at: new Date() })
+    } catch (e) {
+      setStatus({ state: 'offline', ms: null, at: new Date() })
+      setError(`Backend not reachable at ${API} — it may be waking up (free tier, ~50s). Wait, then refresh. (${e.message})`)
+    }
   }, [])
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    const ping = async () => {
+      const t0 = performance.now()
+      try { await api('/health')
+        setStatus(s => ({ state: 'online', ms: Math.round(performance.now() - t0), at: new Date() }))
+      } catch { setStatus({ state: 'offline', ms: null, at: new Date() }) }
+    }
+    const id = setInterval(ping, 30000)
+    return () => clearInterval(id)
+  }, [])
 
   const act = async fn => { setBusy(true); try { await fn(); await load() }
     catch (e) { setError(e.message) } finally { setBusy(false) } }
@@ -60,25 +79,60 @@ export default function App() {
       <button className="cta" disabled={busy} onClick={() => act(() =>
         api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }))}>
         {busy ? 'Working…' : 'Simulate 25 transactions'}</button>
-      <small><span className="live-dot"/>Live API · demo data is synthetic. Model: {stats?.model || '…'}</small>
+      <small><span className={`live-dot ${status.state}`}/>
+        API {status.state}{status.ms != null ? ` · ${status.ms} ms` : ''}<br/>
+        Demo data is synthetic. Model: {stats?.model || '…'}</small>
     </aside>
 
     <main>
+      <div className="status-strip" role="status">
+        <span><span className={`live-dot ${status.state}`}/>Backend <b>{status.state}</b>
+          {status.ms != null && <> · {status.ms} ms</>}</span>
+        <span>Model <b>{stats?.model || '…'}</b></span>
+        <span>Open alerts <b>{stats?.open_alerts ?? '…'}</b></span>
+        <span className="muted">{status.at
+          ? `Checked ${status.at.toLocaleTimeString('en-IN')}` : 'Checking…'}</span>
+        <button onClick={load} disabled={busy}>Refresh</button>
+      </div>
       {error && <div className="alert-box" role="alert">{error}</div>}
       {!stats && !error && <div className="skeleton" aria-label="Loading"><div/><div/><div/></div>}
 
       {tab === 'overview' && stats && <>
         <h2>Overview</h2><p className="sub">Transactions scored by the model, alerts waiting for review.</p>
         <div className="cards">
-          {[['Transactions scored', stats.total_transactions], ['Open alerts', stats.open_alerts],
-            ['Blocked amount', inr(stats.blocked_amount)], ['Avg risk score', stats.avg_risk_score]]
-            .map(([k, v]) => <div className="card" key={k}><span>{k}</span><strong>{v}</strong></div>)}
+          {[['Transactions scored', <Count value={stats.total_transactions} />],
+            ['Open alerts', <Count value={stats.open_alerts} />],
+            ['Blocked amount', <Count value={stats.blocked_amount} format={inr} />],
+            ['Avg risk score', <Count value={stats.avg_risk_score}
+              format={v => v.toFixed(4)} />]]
+            .map(([k, v], i) => <div className="card rise" key={k}
+              style={{ animationDelay: `${i * 70}ms` }}><span>{k}</span><strong>{v}</strong></div>)}
         </div>
-        <section className="panel"><h3>Risk distribution</h3><Bars data={stats.by_risk_level} /></section>
+        <div className="grid2">
+          <section className="panel rise"><h3>Risk distribution</h3>
+            <Donut data={stats.by_risk_level} title="Risk distribution" /></section>
+          <section className="panel rise"><h3>Decisions</h3>
+            <Donut data={analytics?.decisions} title="Decisions" /></section>
+        </div>
+        <section className="panel rise"><h3>Risk score trend — recent transactions</h3>
+          <ScoreTrend txs={txs} /></section>
+        <div className="grid2">
+          <section className="panel rise"><h3>Transactions by hour</h3>
+            <HourChart byHour={analytics?.by_hour} />
+            <p className="muted">Hour of day (0–23), all scored transactions.</p></section>
+          <section className="panel rise"><h3>Recent activity</h3>
+            {activity.length === 0 && <p className="muted">No activity yet.</p>}
+            <ul className="activity">{activity.map(a =>
+              <li key={a.id}>{a.text}</li>)}</ul></section>
+        </div>
         {analytics && <section className="panel"><h3>By merchant</h3>
           {analytics.merchants.slice(0, 6).map(m => <div className="bar-row" key={m.merchant}>
-            <span>{m.merchant}</span><span className="muted">{m.count} tx · avg risk {m.avg_risk}</span>
-            <b>{inr(m.amount)}</b></div>)}
+            <span>{m.merchant}</span>
+            <div className="bar-track"><div className="bar merchant" style={{
+              width: `${m.count / Math.max(1, analytics.merchants[0].count) * 100}%` }} /></div>
+            <b>{m.count} tx</b></div>)}
+          <p className="muted">Top merchant: {analytics.merchants[0]?.merchant} ·
+            avg risk {analytics.merchants[0]?.avg_risk} · {inr(analytics.merchants[0]?.amount || 0)}</p>
           <p className="muted">Decisions: {Object.entries(analytics.decisions).map(([k, v]) => `${k} ${v}`).join(' · ')}
           {' '}· Sources: {Object.entries(analytics.sources).map(([k, v]) => `${k} ${v}`).join(' · ')}</p></section>}
         <section className="panel"><h3>Score a transaction (explainable)</h3>
@@ -150,6 +204,8 @@ export default function App() {
           {Object.entries(metrics.models).map(([name, m]) => <tr key={name}>
             <td>{name}{name === metrics.best_model ? ' ★' : ''}</td><td>{m.precision}</td>
             <td>{m.recall}</td><td>{m.f1}</td><td>{m.pr_auc}</td></tr>)}</tbody></table></div>
+        <section className="panel rise"><h3>Model comparison</h3>
+          <MetricBars models={metrics.models} best={metrics.best_model} /></section>
         <section className="panel"><h3>Features</h3><p>{metrics.features.join(' · ')}</p></section>
       </>}
 
