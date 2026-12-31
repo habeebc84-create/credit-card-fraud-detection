@@ -113,7 +113,8 @@ export default function App() {
       setTimeout(() => setToast(''), 4500) } }
     catch (e) { setError(e.message) } finally { setBusy('') } }
 
-  const filtered = txs.filter(t => (riskFilter === 'all' || t.risk_level === riskFilter) &&
+  const filtered = txs.filter(t => (riskFilter === 'all' ||
+    (riskFilter === 'important' ? t.is_important : t.risk_level === riskFilter)) &&
     (!query || JSON.stringify(t).toLowerCase().includes(query.toLowerCase())))
   const pageRows = filtered.slice(page * 25, page * 25 + 25)
   const scoreTx = e => { e.preventDefault(); act(async () => {
@@ -163,6 +164,7 @@ export default function App() {
           {status.ms != null && <> · {status.ms} ms</>}</span>
         <span>Model <b>{stats?.model || '…'}</b></span>
         <span>Alerts needing decision <b>{stats?.open_alerts ?? '…'}</b></span>
+        <span>★ Important <b>{stats?.important_transactions ?? '…'}</b></span>
         <span className="muted">{status.at
           ? `Checked ${status.at.toLocaleTimeString('en-IN')}` : 'Checking…'}</span>
         <button onClick={load} disabled={!!busy}>Refresh</button>
@@ -240,6 +242,8 @@ export default function App() {
           <h3>Why tx #{selected.id} scored {fmtScore(selected.risk_score)} ({selected.risk_level} → {selected.decision})</h3>
           <p className="muted">Top reasons from the {human(selected.explanation.model)} model.
             Positive pushes risk up, negative pushes it down.</p>
+          {selected.is_important && <p className="important-box">★ Important — bank-detail anomalies:
+            {selected.anomaly_reasons}</p>}
           {selected.explanation.reasons.map(r => <div className="bar-row" key={r.feature}>
             <span>{human(r.feature)}</span><b className={r.contribution > 0 ? 'bad' : 'good'}>
             {r.contribution > 0 ? '+' : ''}{r.contribution}</b><span className="muted">value {r.value}</span></div>)}
@@ -248,7 +252,8 @@ export default function App() {
           value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} />
           <select aria-label="Risk filter" value={riskFilter}
             onChange={e => { setRiskFilter(e.target.value); setPage(0) }}>
-            <option value="all">All risk</option><option value="low">Low</option>
+            <option value="all">All risk</option><option value="important">★ Important</option>
+            <option value="low">Low</option>
             <option value="medium">Medium</option><option value="high">High</option></select>
           {query && <button onClick={() => setQuery('')}>Clear</button>}
           <button className="cta-inline" onClick={() => setShowAdd(true)}>+ Add transaction</button>
@@ -267,7 +272,8 @@ export default function App() {
           <tbody>{pageRows.map(t => <tr key={t.id} onClick={() => act(async () =>
             setSelected(await api(`/api/transactions/${t.id}`)))} title="Click for explanation">
             <td>{t.id}</td><td>{inr(t.amount)}</td><td>{t.merchant}</td><td>••{t.card_last4}</td>
-            <td>{fmtScore(t.risk_score)}</td><td><span className={`pill ${t.risk_level}`}>{t.risk_level}</span></td>
+            <td>{fmtScore(t.risk_score)}</td><td><span className={`pill ${t.risk_level}`}>{t.risk_level}</span>
+            {t.is_important && <span className="pill important" title={t.anomaly_reasons}>★ important</span>}</td>
             <td>{t.decision}</td><td>{t.source}</td></tr>)}</tbody></table></div>
         {!selected && <p className="muted">Select a row for its explanation.</p>}
         <div className="row pager">
@@ -280,10 +286,13 @@ export default function App() {
       {tab === 'alerts' && <>
         <h2>Alerts</h2><p className="sub">Medium and high risk transactions that need a decision.</p>
         {alerts.length === 0 && <p className="muted">No alerts yet. Simulate transactions to generate some.</p>}
-        <div className="grid2">{alerts.map(a => <section className="panel alert-row" key={a.id}>
+        <div className="grid2">{[...alerts].sort((x, y) => (y.transaction?.is_important || 0) - (x.transaction?.is_important || 0)).map(a => <section className={`panel alert-row ${a.transaction?.is_important ? 'alert-important' : ''}`} key={a.id}>
           <div><b>Alert #{a.id}</b> · tx #{a.transaction_id} · {inr(a.transaction?.amount)} ·
             score {fmtScore(a.transaction?.risk_score)} · <span className={`pill ${a.transaction?.risk_level}`}>
-            {a.transaction?.risk_level}</span> · status <b>{a.status}</b>
+            {a.transaction?.risk_level}</span>
+            {a.transaction?.is_important && <span className="pill important">★ important</span>}
+            · status <b>{a.status}</b>
+            {a.transaction?.anomaly_reasons && <div className="muted">{a.transaction.anomaly_reasons}</div>}
             {a.note && <div className="muted">{a.note}</div>}</div>
           <div className="row">{['investigating', 'resolved', 'dismissed'].map(s =>
             <button key={s} disabled={!!busy || a.status === s} onClick={() => act(() =>

@@ -33,6 +33,12 @@ THRESHOLDS = {"high": HIGH, "medium": MEDIUM}
 async def lifespan(_app: FastAPI):
     global scorer
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:  # tiny migration for older DBs
+        cols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(transactions)")] \
+            if engine.url.get_backend_name() == "sqlite" else []
+        if cols and "is_important" not in cols:
+            conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN is_important BOOLEAN DEFAULT 0")
+            conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN anomaly_reasons VARCHAR(500) DEFAULT ''")
     scorer = Scorer()  # trains + saves model on first run if missing
     with SessionLocal() as db:
         for row in db.scalars(select(Setting)):
@@ -114,6 +120,49 @@ def _audit(db: Session, action: str, detail: str = "") -> None:
     db.add(AuditLog(action=action, detail=detail[:300]))
 
 
+def _anomalies(db: Session, tx: dict, score: float, watchlist_hit: bool) -> list[str]:
+    """Bank-detail anomaly checks. Any hit marks the transaction IMPORTANT."""
+    reasons = []
+    amount = float(tx.get("amount", 0))
+    card = str(tx.get("card_last4", ""))
+    if watchlist_hit:
+        reasons.append("Watchlist card/merchant match")
+    if score >= THRESHOLDS["high"]:
+        reasons.append(f"High fraud score {score:.4f}")
+    if amount >= 50000:
+        reasons.append(f"Large amount ₹{amount:,.0f}")
+    if amount >= 10000 and amount % 1000 == 0:
+        reasons.append("Round-amount transfer")
+    if tx.get("country_mismatch"):
+        reasons.append("Card country mismatch")
+    if tx.get("is_international") and amount >= 10000:
+        reasons.append("Large international transaction")
+    if tx.get("new_device") and amount >= 10000:
+        reasons.append("New device + large amount")
+    if int(tx.get("velocity_1h", 0)) >= 5:
+        reasons.append(f"High velocity {tx['velocity_1h']} tx/hour")
+    if int(tx.get("failed_attempts", 0)) >= 3:
+        reasons.append(f"{tx['failed_attempts']} failed attempts before this")
+    if float(tx.get("distance_km", 0)) >= 1000:
+        reasons.append(f"Far from home {tx['distance_km']:.0f} km")
+    if int(tx.get("card_age_days", 999)) <= 30 and amount >= 10000:
+        reasons.append("New card + large amount")
+    if int(tx.get("hour", 12)) <= 4 and amount >= 10000:
+        reasons.append("Large transaction at night")
+    # Duplicate: same card + amount + merchant already seen
+    dup = db.scalar(select(func.count()).select_from(Transaction).where(
+        Transaction.card_last4 == card, Transaction.amount == amount,
+        Transaction.merchant == tx["merchant"].lower()))
+    if dup:
+        reasons.append("Possible duplicate of an earlier transaction")
+    # Amount outlier vs this merchant's average
+    avg_amt = db.scalar(select(func.avg(Transaction.amount)).where(
+        Transaction.merchant == tx["merchant"].lower()))
+    if avg_amt and amount > max(5 * float(avg_amt), float(avg_amt) + 20000):
+        reasons.append(f"Amount far above {tx['merchant']} average ₹{float(avg_amt):,.0f}")
+    return reasons
+
+
 def _persist(db: Session, tx: dict, source: str, score: float | None = None) -> Transaction:
     tx = {**tx, "merchant_risk": tx.get("merchant_risk", MERCHANT_RISK.get(tx["merchant"].lower(), 0.3))}
     score = scorer.score(tx) if score is None else score
@@ -124,13 +173,17 @@ def _persist(db: Session, tx: dict, source: str, score: float | None = None) -> 
         score = min(0.99, score + 0.35)
         _audit(db, "watchlist_hit", f"{hit.kind} {hit.value} matched ({hit.reason})")
     level, decision = _level(score)
+    reasons = _anomalies(db, tx, score, bool(hit))
     row = Transaction(**{k: tx[k] for k in Transaction.__table__.columns.keys()
                          if k in tx and k not in ("id", "created_at")},
-                      risk_score=round(score, 4), risk_level=level, decision=decision, source=source)
+                      risk_score=round(score, 4), risk_level=level, decision=decision, source=source,
+                      is_important=bool(reasons), anomaly_reasons="; ".join(reasons))
     db.add(row)
     db.flush()
-    if level in ("high", "medium"):
+    if level in ("high", "medium") or reasons:
         db.add(Alert(transaction_id=row.id))
+    if reasons:
+        _audit(db, "important_transaction", f"tx #{row.id}: {'; '.join(reasons)[:220]}")
     return row
 
 
@@ -148,7 +201,10 @@ def stats(db: Session = Depends(get_db)):
     blocked_amount = db.scalar(select(func.coalesce(func.sum(Transaction.amount), 0))
                                .where(Transaction.decision == "block")) or 0
     avg = db.scalar(select(func.coalesce(func.avg(Transaction.risk_score), 0))) or 0
+    important = db.scalar(select(func.count()).select_from(Transaction)
+                          .where(Transaction.is_important.is_(True))) or 0
     return {"total_transactions": total, "by_risk_level": by_level, "open_alerts": open_alerts,
+            "important_transactions": important,
             "blocked_amount": round(float(blocked_amount), 2), "avg_risk_score": round(float(avg), 4),
             "model": scorer.model_name, "data_note": "Seed/simulated rows are synthetic demo data."}
 
@@ -159,6 +215,7 @@ def list_transactions(risk: str | None = Query(default=None, pattern=r"^(low|med
                       source: str | None = Query(default=None, max_length=20),
                       merchant: str | None = Query(default=None, max_length=40),
                       min_amount: float | None = Query(default=None, ge=0),
+                      important: bool | None = Query(default=None),
                       limit: int = Query(default=50, ge=1, le=500),
                       offset: int = Query(default=0, ge=0), db: Session = Depends(get_db)):
     q = select(Transaction).order_by(Transaction.id.desc())
@@ -167,6 +224,7 @@ def list_transactions(risk: str | None = Query(default=None, pattern=r"^(low|med
     if source: q = q.where(Transaction.source == source)
     if merchant: q = q.where(Transaction.merchant == merchant.lower())
     if min_amount is not None: q = q.where(Transaction.amount >= min_amount)
+    if important is not None: q = q.where(Transaction.is_important.is_(important))
     return [t.to_dict() for t in db.scalars(q.limit(limit).offset(offset))]
 
 

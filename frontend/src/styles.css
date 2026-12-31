@@ -368,3 +368,9 @@ padding:4px 12px;font-size:13px}
 body{background:#0b0f14}
 aside{background:rgba(7,11,16,.88);backdrop-filter:blur(10px)}
 .card,.panel,.status-strip,.table-wrap{background:rgba(18,25,34,.92)}
+
+/* Important / anomaly marking */
+.pill.important{background:#3a2a05;color:#fbbf24;border-color:#f59e0b;margin-left:6px}
+.important-box{background:#2b2108;border:1px solid #f59e0b;color:#fde68a;border-radius:10px;
+padding:10px 14px}
+.alert-important{border-color:#f59e0b!important;box-shadow:0 0 0 1px rgba(245,158,11,.35)}

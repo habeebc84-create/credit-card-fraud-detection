@@ -69,3 +69,13 @@ def test_features():
         assert any(a["action"] == "watchlist_hit" for a in audit)
         filtered = c.get("/api/transactions?decision=block&limit=5").json()
         assert all(t["decision"] == "block" for t in filtered)
+
+
+def test_important_anomaly():
+    with TestClient(app) as c:
+        r = c.post("/api/transactions", json={**HIGH_RISK, "amount": 85000}).json()
+        assert r["is_important"] is True
+        assert "Large amount" in r["anomaly_reasons"]
+        imp = c.get("/api/transactions?important=true&limit=5").json()
+        assert imp and all(t["is_important"] for t in imp)
+        assert c.get("/api/stats").json()["important_transactions"] >= 1

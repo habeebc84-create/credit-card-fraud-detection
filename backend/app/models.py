@@ -40,6 +40,8 @@ class Transaction(Base):
     risk_level: Mapped[str] = mapped_column(String(10), index=True)  # low|medium|high
     decision: Mapped[str] = mapped_column(String(10))  # approve|review|block
     source: Mapped[str] = mapped_column(String(20), default="api")  # api|simulate|kafka|seed
+    is_important: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    anomaly_reasons: Mapped[str] = mapped_column(String(500), default="")
     alert: Mapped["Alert | None"] = relationship(back_populates="transaction", uselist=False)
 
     def to_dict(self) -> dict:
