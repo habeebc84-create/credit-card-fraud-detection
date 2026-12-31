@@ -374,3 +374,15 @@ aside{background:rgba(7,11,16,.88);backdrop-filter:blur(10px)}
 .important-box{background:#2b2108;border:1px solid #f59e0b;color:#fde68a;border-radius:10px;
 padding:10px 14px}
 .alert-important{border-color:#f59e0b!important;box-shadow:0 0 0 1px rgba(245,158,11,.35)}
+
+/* Send money demo */
+.pay-box{border:1px solid #14b8a6;border-radius:12px;padding:14px;margin-bottom:16px;
+background:rgba(13,43,38,.45)}
+.pay-box h4{margin:0 0 12px}
+.pay-result{margin-top:14px;border-radius:10px;padding:12px 14px;display:flex;gap:10px;
+flex-wrap:wrap;align-items:center}
+.pay-result.approve{background:#052e22;border:1px solid #12b76a;color:#a7f3d0}
+.pay-result.review{background:#33240a;border:1px solid #f79009;color:#fde68a}
+.pay-result.block{background:#3b1111;border:1px solid #f04438;color:#fecaca}
+.pay-result button{background:transparent;border:1px solid currentColor;color:inherit;
+border-radius:99px;padding:6px 14px;cursor:pointer;font:inherit}

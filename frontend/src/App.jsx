@@ -52,6 +52,8 @@ export default function App() {
   const [shot, setShot] = useState(null)      // {url, name}
   const [extracted, setExtracted] = useState(null)
   const [ocrPct, setOcrPct] = useState(null)
+  const [pay, setPay] = useState({ to: '', upi: '', amount: 500, note: '', category: 'grocery' })
+  const [payResult, setPayResult] = useState(null)
   const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
   const [waking, setWaking] = useState(false)
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
@@ -416,6 +418,42 @@ export default function App() {
               country: 'US', country_mismatch: true, new_device: true, velocity_1h: 9,
               distance_km: 7200, card_age_days: 12, failed_attempts: 4,
               is_international: true, card_last4: '4242' })}>Fraud-like</button>
+          </div>
+          <div className="pay-box">
+            <h4>Send money & check instantly <span className="muted">(demo — no real money moves)</span></h4>
+            <form className="form" onSubmit={e => { e.preventDefault(); act(async () => {
+              const r = await api('/api/transactions', { method: 'POST', body: JSON.stringify({
+                amount: +pay.amount, hour: new Date().getHours(), merchant: pay.category,
+                country: 'IN', country_mismatch: false, new_device: false, velocity_1h: 1,
+                distance_km: 0, card_age_days: 365, failed_attempts: 0,
+                is_international: false, card_last4: form.card_last4 || '4242' }) })
+              setPayResult({ ...r, to: pay.to || pay.upi || 'recipient' })
+              setSelected(r)
+            }, 'Sending…', 'Payment checked by FraudShield.') }}>
+              <label>To (name)<input required value={pay.to} placeholder="e.g. Swiggy"
+                onChange={e => setPay({ ...pay, to: e.target.value })} /></label>
+              <label>UPI ID<input value={pay.upi} placeholder="name@okbank"
+                onChange={e => setPay({ ...pay, upi: e.target.value })} /></label>
+              <label>Amount ₹<input type="number" min="1" required value={pay.amount}
+                onChange={e => setPay({ ...pay, amount: +e.target.value })} /></label>
+              <label>Category<select value={pay.category}
+                onChange={e => setPay({ ...pay, category: e.target.value })}>
+                {['grocery','fuel','electronics','travel','crypto','luxury','food','pharmacy']
+                  .map(m => <option key={m}>{m}</option>)}</select></label>
+              <label>Note<input value={pay.note} placeholder="optional"
+                onChange={e => setPay({ ...pay, note: e.target.value })} /></label>
+              <button className="cta" disabled={!!busy}>
+                {busy === 'Sending…' ? 'Sending…' : `Send ₹${Number(pay.amount).toLocaleString('en-IN')} & check`}</button>
+            </form>
+            {payResult && <div className={`pay-result ${payResult.decision}`}>
+              <b>{payResult.decision === 'block' ? '⛔ Blocked — fraud risk'
+                : payResult.decision === 'review' ? '⚠ Sent for review'
+                : '✓ Payment successful'}</b>
+              <span> {inr(payResult.amount)} to {payResult.to} · tx #{payResult.id} ·
+                score {fmtScore(payResult.risk_score)} ({payResult.risk_level})
+                {payResult.is_important ? ` · ★ Important: ${payResult.anomaly_reasons}` : ''}</span>
+              <button onClick={() => { setShowAdd(false); setTab('transactions') }}>View transaction</button>
+            </div>}
           </div>
           <div className="shot-box">
             <label className="shot-label">Extract from payment screenshot
