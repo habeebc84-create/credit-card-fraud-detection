@@ -46,6 +46,7 @@ export default function App() {
   const [riskFilter, setRiskFilter] = useState('all')
   const [page, setPage] = useState(0)
   const [wlForm, setWlForm] = useState({ kind: 'card', value: '', reason: '' })
+  const [showAdd, setShowAdd] = useState(false)
   const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
   const [waking, setWaking] = useState(false)
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
@@ -136,6 +137,7 @@ export default function App() {
           </div>)}
       </nav>
       <div className="dock-foot">
+        <button className="add-btn" onClick={() => setShowAdd(true)}>+ Add transaction</button>
         <button className="cta" disabled={!!busy} onClick={() => act(() =>
           api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }),
           'Simulating…', 'Added 25 simulated transactions. Charts and alerts updated.')}>
@@ -192,7 +194,9 @@ export default function App() {
               <li key={a.id}>{a.text}</li>)}</ul></section>
         </div>
         <div className="grid2">{analytics && <section className="panel"><h3>Transactions by merchant (all)</h3>
-          {analytics.merchants.map(m => <div className="bar-row" key={m.merchant}>
+          {analytics.merchants.map(m => <div className="bar-row clickable" key={m.merchant}
+            title={`See ${m.merchant} transactions`}
+            onClick={() => { setQuery(m.merchant); setPage(0); setTab('transactions') }}>
             <span>{m.merchant}</span>
             <div className="bar-track"><div className="bar merchant" style={{
               width: `${m.count / Math.max(1, analytics.merchants[0].count) * 100}%` }} /></div>
@@ -242,6 +246,7 @@ export default function App() {
             <option value="all">All risk</option><option value="low">Low</option>
             <option value="medium">Medium</option><option value="high">High</option></select>
           {query && <button onClick={() => setQuery('')}>Clear</button>}
+          <button className="cta-inline" onClick={() => setShowAdd(true)}>+ Add transaction</button>
           <button onClick={() => { const rows = [['id','amount','merchant','card_last4','risk_score','risk_level','decision','source'],
             ...filtered.map(t => [t.id,t.amount,t.merchant,t.card_last4,fmtScore(t.risk_score),t.risk_level,t.decision,t.source])]
             const a = document.createElement('a')
@@ -378,6 +383,53 @@ export default function App() {
               <span className="muted"> · {a.created_at ? new Date(a.created_at).toLocaleString('en-IN') : ''}</span></li>)}</ul>
         </section>
       </>}
+      {showAdd && <div className="modal-back" onClick={() => setShowAdd(false)}>
+        <section className="panel modal" role="dialog" aria-label="Add transaction"
+          onClick={e => e.stopPropagation()}>
+          <div className="row modal-head"><h3>Add transaction</h3>
+            <button aria-label="Close" onClick={() => setShowAdd(false)}>✕</button></div>
+          <p className="muted">Scored instantly by the model, saved to the database, alert created if risky.</p>
+          <div className="row presets">
+            <button onClick={() => setForm({ amount: 850, hour: 13, merchant: 'grocery',
+              country: 'IN', country_mismatch: false, new_device: false, velocity_1h: 1,
+              distance_km: 2, card_age_days: 900, failed_attempts: 0,
+              is_international: false, card_last4: '4242' })}>Normal</button>
+            <button onClick={() => setForm({ amount: 25000, hour: 23, merchant: 'electronics',
+              country: 'IN', country_mismatch: false, new_device: true, velocity_1h: 5,
+              distance_km: 300, card_age_days: 90, failed_attempts: 2,
+              is_international: false, card_last4: '4242' })}>Suspicious</button>
+            <button onClick={() => setForm({ amount: 85000, hour: 2, merchant: 'crypto',
+              country: 'US', country_mismatch: true, new_device: true, velocity_1h: 9,
+              distance_km: 7200, card_age_days: 12, failed_attempts: 4,
+              is_international: true, card_last4: '4242' })}>Fraud-like</button>
+          </div>
+          <form onSubmit={e => { scoreTx(e); setShowAdd(false) }} className="form">
+            <label>Amount ₹<input type="number" min="1" required value={form.amount}
+              onChange={e => setForm({ ...form, amount: +e.target.value })} /></label>
+            <label>Hour<input type="number" min="0" max="23" value={form.hour}
+              onChange={e => setForm({ ...form, hour: +e.target.value })} /></label>
+            <label>Merchant<select value={form.merchant}
+              onChange={e => setForm({ ...form, merchant: e.target.value })}>
+              {['grocery','fuel','electronics','travel','crypto','luxury','food','pharmacy']
+                .map(m => <option key={m}>{m}</option>)}</select></label>
+            <label>Card last 4<input pattern="[0-9]{4}" maxLength="4" value={form.card_last4}
+              onChange={e => setForm({ ...form, card_last4: e.target.value })} /></label>
+            <label>Velocity /1h<input type="number" min="0" value={form.velocity_1h}
+              onChange={e => setForm({ ...form, velocity_1h: +e.target.value })} /></label>
+            <label>Distance km<input type="number" min="0" value={form.distance_km}
+              onChange={e => setForm({ ...form, distance_km: +e.target.value })} /></label>
+            <label>Card age days<input type="number" min="0" value={form.card_age_days}
+              onChange={e => setForm({ ...form, card_age_days: +e.target.value })} /></label>
+            <label>Failed attempts<input type="number" min="0" value={form.failed_attempts}
+              onChange={e => setForm({ ...form, failed_attempts: +e.target.value })} /></label>
+            {[['country_mismatch','Country mismatch'],['new_device','New device'],
+              ['is_international','International']].map(([k, label]) =>
+              <label key={k} className="check"><input type="checkbox" checked={form[k]}
+                onChange={e => setForm({ ...form, [k]: e.target.checked })} />{label}</label>)}
+            <button className="cta" disabled={!!busy}>
+              {busy === 'Scoring…' ? 'Scoring…' : 'Add & score transaction'}</button>
+          </form>
+        </section></div>}
     </main>
   </div>
 }

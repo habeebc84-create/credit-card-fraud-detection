@@ -310,3 +310,44 @@ aside .nav.on .dock-ico{color:#2dd4bf}
 .side-toggles{display:none}
 }
 @media(max-width:980px){.dock-badge{display:none}}
+
+/* Interactive graphs + animation + add-transaction modal */
+.donut-seg{transition:stroke-width .18s ease,opacity .18s ease;cursor:pointer}
+.legend li{cursor:pointer;border-radius:6px;padding:2px 6px;transition:background .15s}
+.legend li.legend-on{background:#16222e}
+.chart-wrap{position:relative}
+.chart-tip{position:absolute;top:-6px;transform:translateX(-50%);background:#0d141d;
+border:1px solid #2dd4bf;color:#e6edf3;border-radius:8px;padding:5px 10px;font-size:12.5px;
+white-space:nowrap;pointer-events:none;z-index:3;animation:tipIn .15s ease}
+@keyframes tipIn{from{opacity:0;transform:translate(-50%,4px)}to{opacity:1;transform:translate(-50%,0)}}
+.dot{cursor:pointer;transition:r .15s ease}
+.hour{cursor:pointer}
+.hour-bar{transition:height .7s cubic-bezier(.22,1,.36,1),background .15s,transform .15s}
+.hour-on{background:#5eead4!important;transform:scaleY(1.04);transform-origin:bottom}
+.bar{transition:width .8s cubic-bezier(.22,1,.36,1)}
+.bar-row.clickable{cursor:pointer;border-radius:8px;padding:3px 6px;transition:background .15s}
+.bar-row.clickable:hover{background:#16222e}
+.card,.panel{transition:transform .18s ease,border-color .18s ease}
+.card:hover,.panel:hover{border-color:#2a4a44;transform:translateY(-2px)}
+aside .nav{transition:background .15s ease,color .15s ease}
+main>*{animation:pageIn .35s ease both}
+@keyframes pageIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.add-btn{width:100%;background:transparent;color:#5eead4;border:1px dashed #14b8a6;
+border-radius:10px;padding:11px;cursor:pointer;font:inherit;font-weight:650;margin-bottom:10px;
+transition:background .15s}
+.add-btn:hover{background:#0d2b26}
+.cta-inline{background:var(--accent)!important;color:#04211c!important;border:none!important;
+font-weight:700;border-radius:8px;padding:8px 14px;cursor:pointer}
+.modal-back{position:fixed;inset:0;background:rgba(3,7,10,.72);z-index:60;
+display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;overflow-y:auto;
+animation:tipIn .18s ease}
+.modal{width:min(680px,100%);margin:0;animation:modalIn .25s cubic-bezier(.22,1,.36,1)}
+@keyframes modalIn{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.modal-head{justify-content:space-between;align-items:center}
+.modal-head button{background:none;border:1px solid #2a3a4a;color:var(--ink);
+border-radius:8px;width:36px;height:36px;cursor:pointer}
+.presets{margin:12px 0 16px}
+.presets button{background:#0d141d;color:#5eead4;border:1px solid #22303f;border-radius:99px;
+padding:7px 16px;cursor:pointer;font:inherit}
+.presets button:hover{border-color:#14b8a6}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

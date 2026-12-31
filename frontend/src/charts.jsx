@@ -30,6 +30,7 @@ const COLORS = { low: '#12b76a', medium: '#f79009', high: '#f04438',
   approve: '#12b76a', review: '#f79009', block: '#f04438' }
 
 export function Donut({ data, title }) {
+  const [hover, setHover] = useState(null)
   const entries = Object.entries(data || {}).filter(([, v]) => v > 0)
   const total = Math.max(1, entries.reduce((s, [, v]) => s + v, 0))
   const pcts = entries.map(([, v]) => v / total * 100)
@@ -41,27 +42,33 @@ export function Donut({ data, title }) {
   let offset = 0
   return <div className="donut-wrap">
     <svg viewBox="0 0 140 140" className="donut" role="img" aria-label={title}>
-      <circle cx="70" cy="70" r={R} fill="none" stroke="#eeece6" strokeWidth="18" />
+      <circle cx="70" cy="70" r={R} fill="none" stroke="#22303f" strokeWidth="18" />
       {entries.map(([k, v]) => {
         const frac = v / total
         const el = <circle key={k} cx="70" cy="70" r={R} fill="none"
-          stroke={COLORS[k] || '#0f766e'} strokeWidth="18"
+          stroke={COLORS[k] || '#14b8a6'} strokeWidth={hover === k ? 24 : 18}
+          opacity={hover && hover !== k ? 0.35 : 1}
+          onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)}
           strokeDasharray={`${frac * C} ${C}`} strokeDashoffset={-offset * C}
           transform="rotate(-90 70 70)" className="donut-seg">
           <title>{k}: {v}</title></circle>
         offset += frac
         return el
       })}
-      <text x="70" y="67" textAnchor="middle" className="donut-total">{total}</text>
-      <text x="70" y="85" textAnchor="middle" className="donut-label">total</text>
+      <text x="70" y="67" textAnchor="middle" className="donut-total">
+        {hover ? entries.find(e => e[0] === hover)?.[1] : total}</text>
+      <text x="70" y="85" textAnchor="middle" className="donut-label">{hover || 'total'}</text>
     </svg>
     <ul className="legend">{entries.map(([k, v]) =>
-      <li key={k}><span className="swatch" style={{ background: COLORS[k] || '#0f766e' }} />
+      <li key={k} className={hover === k ? 'legend-on' : ''}
+        onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)}>
+        <span className="swatch" style={{ background: COLORS[k] || '#14b8a6' }} />
         {k} <b>{v}</b> <span className="muted">({floors[entries.findIndex(e => e[0] === k)]}%)</span></li>)}</ul>
   </div>
 }
 
 export function ScoreTrend({ txs }) {
+  const [hover, setHover] = useState(null)
   const pts = [...(txs || [])].slice(0, 40).reverse()
   if (pts.length < 2) return <p className="muted">Not enough transactions yet.</p>
   const W = 640, H = 170, pad = 26
@@ -69,27 +76,37 @@ export function ScoreTrend({ txs }) {
   const y = s => H - pad - Math.min(s, 1) / 1.08 * (H - pad * 2)
   const line = pts.map((t, i) => `${x(i)},${y(t.risk_score)}`).join(' ')
   const area = `${pad},${H - pad} ${line} ${x(pts.length - 1)},${H - pad}`
-  return <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img"
+  return <div className="chart-wrap">
+    {hover && <div className="chart-tip" style={{ left: `${hover.x / W * 100}%` }}>
+      #{hover.t.id} {hover.t.merchant} · score {Number(hover.t.risk_score).toFixed(4)} · {hover.t.risk_level}</div>}
+  <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img"
     aria-label="Risk score of recent transactions">
     {[0.25, 0.5, 0.75].map(g => <g key={g}>
       <line x1={pad} x2={W - pad} y1={y(g)} y2={y(g)} className="grid" />
       <text x={2} y={y(g) + 4} className="axis">{g}</text></g>)}
     <polygon points={area} className="area" />
     <polyline points={line} className="line" />
-    {pts.map((t, i) => <circle key={t.id} cx={x(i)} cy={y(t.risk_score)} r="3.2"
+    {pts.map((t, i) => <circle key={t.id} cx={x(i)} cy={y(t.risk_score)}
+      r={hover?.t.id === t.id ? 6 : 3.2}
+      onMouseEnter={() => setHover({ t, x: x(i) })} onMouseLeave={() => setHover(null)}
       fill={COLORS[t.risk_level]} className="dot">
       <title>#{t.id} {t.merchant} score {t.risk_score}</title></circle>)}
     <text x={pad} y={H - 6} className="axis">older</text>
     <text x={W - pad} y={H - 6} textAnchor="end" className="axis">newest</text>
-  </svg>
+  </svg></div>
 }
 
 export function HourChart({ byHour }) {
+  const [hover, setHover] = useState(null)
   const vals = Array.from({ length: 24 }, (_, h) => byHour?.[String(h)] || 0)
   const max = Math.max(1, ...vals)
-  return <><p className="muted chart-note">Peak {max} transactions in one hour.</p><div className="hours" role="img" aria-label="Transactions by hour of day">
-    {vals.map((v, h) => <div key={h} className="hour" title={`${h}:00 — ${v} tx`}>
-      <div className="hour-bar" style={{ height: `${Math.max(3, v / max * 100)}%`,
+  return <><p className="muted chart-note">{hover != null
+    ? `${hover}:00–${hover}:59 · ${vals[hover]} transactions`
+    : `Peak ${max} transactions in one hour. Hover a bar.`}</p><div className="hours" role="img" aria-label="Transactions by hour of day">
+    {vals.map((v, h) => <div key={h} className="hour" title={`${h}:00 — ${v} tx`}
+      onMouseEnter={() => setHover(h)} onMouseLeave={() => setHover(null)}>
+      <div className={`hour-bar ${hover === h ? 'hour-on' : ''}`}
+        style={{ height: `${Math.max(3, v / max * 100)}%`,
         transitionDelay: `${h * 22}ms` }} />
       {h % 6 === 0 && <span>{h}</span>}</div>)}
   </div></>
