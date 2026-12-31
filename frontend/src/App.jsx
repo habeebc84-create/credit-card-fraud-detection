@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Count, Donut, HourChart, MetricBars, ScoreTrend } from './charts.jsx'
+import { extractFromScreenshot } from './extract.js'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 const inr = n => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -47,6 +48,9 @@ export default function App() {
   const [page, setPage] = useState(0)
   const [wlForm, setWlForm] = useState({ kind: 'card', value: '', reason: '' })
   const [showAdd, setShowAdd] = useState(false)
+  const [shot, setShot] = useState(null)      // {url, name}
+  const [extracted, setExtracted] = useState(null)
+  const [ocrPct, setOcrPct] = useState(null)
   const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
   const [waking, setWaking] = useState(false)
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
@@ -402,6 +406,38 @@ export default function App() {
               country: 'US', country_mismatch: true, new_device: true, velocity_1h: 9,
               distance_km: 7200, card_age_days: 12, failed_attempts: 4,
               is_international: true, card_last4: '4242' })}>Fraud-like</button>
+          </div>
+          <div className="shot-box">
+            <label className="shot-label">Extract from payment screenshot
+              <input type="file" accept="image/*" onChange={async e => {
+                const file = e.target.files?.[0]; if (!file) return
+                setShot({ url: URL.createObjectURL(file), name: file.name })
+                setExtracted(null); setOcrPct(0)
+                try {
+                  const r = await extractFromScreenshot(file, setOcrPct)
+                  setExtracted(r)
+                  setForm(f => ({ ...f,
+                    ...(r.amount ? { amount: r.amount } : {}),
+                    ...(r.merchant ? { merchant: r.merchant } : {}),
+                    ...(r.hour != null ? { hour: r.hour } : {}),
+                    ...(r.card_last4 ? { card_last4: r.card_last4 } : {}) }))
+                  setToast('Extracted from screenshot — check fields, then Add & score.')
+                  setTimeout(() => setToast(''), 5000)
+                } catch (err) { setError(`Screenshot extract failed: ${err.message}`) }
+                finally { setOcrPct(null) }
+              }} /></label>
+            <p className="muted">UPI / bank / wallet screenshot. OCR runs in your browser — image is not uploaded.</p>
+            {shot && <img className="shot-preview" src={shot.url} alt={shot.name} />}
+            {ocrPct != null && <p className="muted">Reading screenshot… {ocrPct}%</p>}
+            {extracted && <div className="extracted">
+              {[['Amount', extracted.amount ? inr(extracted.amount) : null],
+                ['Merchant', extracted.merchant], ['Payee', extracted.payee],
+                ['Hour', extracted.hour], ['Card', extracted.card_last4],
+                ['Status', extracted.status], ['Reference', extracted.reference]]
+                .filter(([, v]) => v != null && v !== '')
+                .map(([k, v]) => <span className="chip" key={k}>{k}: <b>{v}</b></span>)}
+              {!extracted.amount && <span className="muted">No amount found — fill manually below.</span>}
+            </div>}
           </div>
           <form onSubmit={e => { scoreTx(e); setShowAdd(false) }} className="form">
             <label>Amount ₹<input type="number" min="1" required value={form.amount}
