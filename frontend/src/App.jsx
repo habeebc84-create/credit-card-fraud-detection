@@ -118,21 +118,36 @@ export default function App() {
 
   return <div className="shell">
     <aside>
-      <h1>FraudShield</h1><p>Real-Time Fraud Detection<br/>& Risk Intelligence</p>
-      {['overview', 'transactions', 'alerts', 'model', 'datasets', 'watchlist', 'settings', 'system'].map(t =>
-        <button key={t} className={tab === t ? 'nav on' : 'nav'} onClick={() => setTab(t)}>
-          {t[0].toUpperCase() + t.slice(1)}{t === 'alerts' && stats ? ` (${stats.open_alerts} to decide)` : ''}</button>)}
-      <button className="cta" disabled={!!busy} onClick={() => act(() =>
-        api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }),
-        'Simulating…', 'Added 25 simulated transactions. Charts and alerts updated.')}>
-        {busy === 'Simulating…' ? 'Simulating…' : 'Simulate 25 transactions'}</button>
-      <div className="row side-toggles">
-        <button className="nav" onClick={() => setDark(!dark)}>{dark ? 'Light mode' : 'Dark mode'}</button>
-        <button className="nav" onClick={() => setAuto(!auto)}>{auto ? 'Auto-refresh on' : 'Auto-refresh off'}</button>
+      <div className="dock-brand"><h1>FraudShield</h1>
+        <p>Real-Time Fraud Detection<br/>& Risk Intelligence</p></div>
+      <nav className="dock-nav" aria-label="Main">
+        {[['Main', ['overview', 'transactions', 'alerts']],
+          ['Intelligence', ['model', 'datasets']],
+          ['Admin', ['watchlist', 'settings', 'system']]].map(([group, items]) =>
+          <div className="dock-group" key={group}><span className="dock-label">{group}</span>
+            {items.map(t => <button key={t} className={tab === t ? 'nav on' : 'nav'}
+              onClick={() => setTab(t)}>
+              <span className="dock-ico" aria-hidden="true">{{
+                overview: '◧', transactions: '⇄', alerts: '⚑', model: '◎',
+                datasets: '▦', watchlist: '◉', settings: '⚙', system: '▣'}[t]}</span>
+              {t[0].toUpperCase() + t.slice(1)}
+              {t === 'alerts' && stats && <span className="dock-badge">{stats.open_alerts}</span>}
+            </button>)}
+          </div>)}
+      </nav>
+      <div className="dock-foot">
+        <button className="cta" disabled={!!busy} onClick={() => act(() =>
+          api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }),
+          'Simulating…', 'Added 25 simulated transactions. Charts and alerts updated.')}>
+          {busy === 'Simulating…' ? 'Simulating…' : 'Simulate 25 transactions'}</button>
+        <div className="dock-toggles">
+          <button onClick={() => setDark(!dark)}>{dark ? 'Light' : 'Dark'}</button>
+          <button onClick={() => setAuto(!auto)}>{auto ? 'Auto on' : 'Auto off'}</button>
+        </div>
+        <small><span className={`live-dot ${status.state}`}/>
+          API {status.state}{status.ms != null ? ` · ${status.ms} ms` : ''}<br/>
+          Demo data is synthetic. Model: {stats?.model || '…'}</small>
       </div>
-      <small><span className={`live-dot ${status.state}`}/>
-        API {status.state}{status.ms != null ? ` · ${status.ms} ms` : ''}<br/>
-        Demo data is synthetic. Model: {stats?.model || '…'}</small>
     </aside>
 
     <main>
