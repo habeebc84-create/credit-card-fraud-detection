@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
-export function useCountUp(value, ms = 700) {
+export function useCountUp(value, ms = 450) {
   const [shown, setShown] = useState(0)
-  const prev = useRef(0)
+  const prev = useRef(null)
   useEffect(() => {
-    const from = prev.current, to = Number(value) || 0
+    const to = Number(value) || 0
+    const from = prev.current ?? to * 0.85
     if (from === to) { setShown(to); return }
     let raf, t0
     const step = t => {
@@ -31,6 +32,11 @@ const COLORS = { low: '#12b76a', medium: '#f79009', high: '#f04438',
 export function Donut({ data, title }) {
   const entries = Object.entries(data || {}).filter(([, v]) => v > 0)
   const total = Math.max(1, entries.reduce((s, [, v]) => s + v, 0))
+  const pcts = entries.map(([, v]) => v / total * 100)
+  const floors = pcts.map(Math.floor)
+  let rem = 100 - floors.reduce((s, v) => s + v, 0)
+  const order = pcts.map((v, i) => [v - floors[i], i]).sort((a, b) => b[0] - a[0])
+  for (const [, i] of order) { if (rem-- <= 0) break; floors[i]++ }
   const R = 52, C = 2 * Math.PI * R
   let offset = 0
   return <div className="donut-wrap">
@@ -51,7 +57,7 @@ export function Donut({ data, title }) {
     </svg>
     <ul className="legend">{entries.map(([k, v]) =>
       <li key={k}><span className="swatch" style={{ background: COLORS[k] || '#0f766e' }} />
-        {k} <b>{v}</b> <span className="muted">({Math.round(v / total * 100)}%)</span></li>)}</ul>
+        {k} <b>{v}</b> <span className="muted">({floors[entries.findIndex(e => e[0] === k)]}%)</span></li>)}</ul>
   </div>
 }
 
@@ -60,7 +66,7 @@ export function ScoreTrend({ txs }) {
   if (pts.length < 2) return <p className="muted">Not enough transactions yet.</p>
   const W = 640, H = 170, pad = 26
   const x = i => pad + i * (W - pad * 2) / (pts.length - 1)
-  const y = s => H - pad - s * (H - pad * 2)
+  const y = s => H - pad - Math.min(s, 1) / 1.08 * (H - pad * 2)
   const line = pts.map((t, i) => `${x(i)},${y(t.risk_score)}`).join(' ')
   const area = `${pad},${H - pad} ${line} ${x(pts.length - 1)},${H - pad}`
   return <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img"
@@ -81,20 +87,20 @@ export function ScoreTrend({ txs }) {
 export function HourChart({ byHour }) {
   const vals = Array.from({ length: 24 }, (_, h) => byHour?.[String(h)] || 0)
   const max = Math.max(1, ...vals)
-  return <div className="hours" role="img" aria-label="Transactions by hour of day">
+  return <><p className="muted chart-note">Peak {max} transactions in one hour.</p><div className="hours" role="img" aria-label="Transactions by hour of day">
     {vals.map((v, h) => <div key={h} className="hour" title={`${h}:00 — ${v} tx`}>
       <div className="hour-bar" style={{ height: `${Math.max(3, v / max * 100)}%`,
         transitionDelay: `${h * 22}ms` }} />
       {h % 6 === 0 && <span>{h}</span>}</div>)}
-  </div>
+  </div></>
 }
 
 export function MetricBars({ models, best }) {
   const names = Object.keys(models || {})
   return <div className="bars">{names.map(name => <div key={name} className="bar-row">
-    <span>{name}{name === best ? ' ★' : ''}</span>
+    <span>{name.replaceAll('_', ' ')}{name === best ? ' ★' : ''}</span>
     <div className="bar-track"><div className="bar metric"
-      style={{ width: `${(models[name].pr_auc || 0) * 100}%` }} /></div>
-    <b>{models[name].pr_auc}</b></div>)}
-    <p className="muted">PR-AUC by model (higher is better).</p></div>
+      style={{ width: `${Math.max(4, ((models[name].pr_auc || 0) - 0.85) / 0.15 * 100)}%` }} /></div>
+    <b>{Number(models[name].pr_auc).toFixed(4)}</b></div>)}
+    <p className="muted">PR-AUC by model, bars zoomed from 0.85 so differences are visible (higher is better).</p></div>
 }

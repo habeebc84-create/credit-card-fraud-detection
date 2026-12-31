@@ -123,3 +123,22 @@ tbody tr{transition:background .12s ease}
 @media(prefers-reduced-motion:reduce){
 *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
 transition-duration:.01ms!important}}
+
+/* Audit fixes: contrast, toast, empty state, mobile nav */
+:root{--muted:#4f5866}
+.pill.low{color:#05603a}.pill.medium{color:#93370d}.pill.high{color:#912018}
+.toast{background:#ecfdf3;border:1px solid #a6f4c5;color:#05603a;padding:11px 15px;
+border-radius:8px;margin-bottom:14px;font-size:14px}
+.empty{background:var(--panel);border:1px dashed #cfccc2;border-radius:8px;
+padding:18px;text-align:center;color:var(--muted)}
+.chart-note{margin:0 0 4px;font-size:13px}
+.hours{margin-bottom:22px}
+code{background:#e8e5da;color:var(--ink)}
+@media(max-width:760px){
+aside{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px;padding:14px}
+aside h1{width:100%}aside p{display:none}
+.nav{padding:8px 11px}
+aside .cta{margin-top:0;width:100%}
+aside small{margin:4px 6px 0;width:100%}
+.status-strip{gap:10px}
+}

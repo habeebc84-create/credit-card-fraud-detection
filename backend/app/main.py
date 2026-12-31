@@ -128,7 +128,7 @@ def stats(db: Session = Depends(get_db)):
     total = db.scalar(select(func.count()).select_from(Transaction)) or 0
     by_level = dict(db.execute(select(Transaction.risk_level, func.count())
                                .group_by(Transaction.risk_level)).all())
-    open_alerts = db.scalar(select(func.count()).select_from(Alert).where(Alert.status == "open")) or 0
+    open_alerts = db.scalar(select(func.count()).select_from(Alert).where(Alert.status.in_(["open", "investigating"]))) or 0
     blocked_amount = db.scalar(select(func.coalesce(func.sum(Transaction.amount), 0))
                                .where(Transaction.decision == "block")) or 0
     avg = db.scalar(select(func.coalesce(func.avg(Transaction.risk_score), 0))) or 0

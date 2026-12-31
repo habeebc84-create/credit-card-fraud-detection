@@ -52,7 +52,7 @@ def sample_transaction(rng: np.random.Generator, fraud_bias: float = 0.18) -> di
     merchant = str(rng.choice(MERCHANTS, p=[.2, .12, .14, .1, .08, .08, .2, .08] if fraud
                                else [.3, .15, .08, .05, .01, .03, .3, .08]))
     return {
-        "amount": round(float(rng.lognormal(7.2 if fraud else 4.6, 0.9)), 2),
+        "amount": round(float(rng.lognormal(8.0 if fraud else 6.8, 0.9)), 2),
         "hour": int(rng.choice([0, 1, 2, 3, 23])) if fraud else int(rng.integers(6, 23)),
         "merchant": merchant,
         "merchant_risk": MERCHANT_RISK[merchant],
@@ -117,7 +117,7 @@ def train(seed: int = 42) -> dict:
     metrics = {"best_model": best, "models": results, "features": FEATURES,
                "train_rows": int(len(X_tr)), "test_rows": int(len(X_te)),
                "fraud_rate": round(float(y.mean()), 4),
-               "data": "synthetic (seeded generator in backend/app/ml.py) — not real bank data"}
+               "data": "Synthetic demo data (seeded generator) — not real bank data"}
     METRICS_PATH.write_text(json.dumps(metrics, indent=2))
     return metrics
 

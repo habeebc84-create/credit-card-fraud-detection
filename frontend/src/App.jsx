@@ -3,6 +3,8 @@ import { Count, Donut, HourChart, MetricBars, ScoreTrend } from './charts.jsx'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 const inr = n => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })
+const fmtScore = s => Number(s ?? 0).toFixed(4)
+const human = s => String(s).replaceAll('_', ' ')
 
 async function api(path, opts) {
   const r = await fetch(API + path, { headers: { 'Content-Type': 'application/json' }, ...opts })
@@ -19,7 +21,10 @@ function Bars({ data }) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState('overview')
+  const [tab, setTabState] = useState(() =>
+    ['overview','transactions','alerts','model','datasets'].includes(location.hash.slice(1))
+      ? location.hash.slice(1) : 'overview')
+  const setTab = t => { setTabState(t); history.replaceState(null, '', '#' + t) }
   const [stats, setStats] = useState(null)
   const [txs, setTxs] = useState([])
   const [alerts, setAlerts] = useState([])
@@ -29,7 +34,8 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(null)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [toast, setToast] = useState('')
   const [activity, setActivity] = useState([])
   const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
@@ -40,8 +46,8 @@ export default function App() {
     const t0 = performance.now()
     try {
       const [s, t, a, m, d, an, act2] = await Promise.all([
-        api('/api/stats'), api('/api/transactions?limit=50'),
-        api('/api/alerts?limit=50'), api('/api/model/metrics'),
+        api('/api/stats'), api('/api/transactions?limit=200'),
+        api('/api/alerts?limit=200'), api('/api/model/metrics'),
         api('/api/datasets'), api('/api/analytics'), api('/api/activity?limit=8')])
       setStats(s); setTxs(t); setAlerts(a); setMetrics(m); setDatasets(d); setAnalytics(an)
       setActivity(act2); setError('')
@@ -63,22 +69,30 @@ export default function App() {
     return () => clearInterval(id)
   }, [])
 
-  const act = async fn => { setBusy(true); try { await fn(); await load() }
-    catch (e) { setError(e.message) } finally { setBusy(false) } }
+  const act = async (fn, label = 'Working…', done = '') => {
+    setBusy(label)
+    try { await fn(); await load(); if (done) { setToast(done)
+      setTimeout(() => setToast(''), 4500) } }
+    catch (e) { setError(e.message) } finally { setBusy('') } }
 
+  const filtered = txs.filter(t => !query ||
+    JSON.stringify(t).toLowerCase().includes(query.toLowerCase()))
   const scoreTx = e => { e.preventDefault(); act(async () => {
     const r = await api('/api/transactions', { method: 'POST', body: JSON.stringify(form) })
-    setSelected(r); setTab('transactions') }) }
+    setSelected(r); setTab('transactions')
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+  }, 'Scoring…', 'Transaction scored — explanation below.') }
 
   return <div className="shell">
     <aside>
       <h1>FraudShield</h1><p>Real-Time Fraud Detection<br/>& Risk Intelligence</p>
       {['overview', 'transactions', 'alerts', 'model', 'datasets'].map(t =>
         <button key={t} className={tab === t ? 'nav on' : 'nav'} onClick={() => setTab(t)}>
-          {t[0].toUpperCase() + t.slice(1)}{t === 'alerts' && stats ? ` (${stats.open_alerts} open)` : ''}</button>)}
-      <button className="cta" disabled={busy} onClick={() => act(() =>
-        api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }))}>
-        {busy ? 'Working…' : 'Simulate 25 transactions'}</button>
+          {t[0].toUpperCase() + t.slice(1)}{t === 'alerts' && stats ? ` (${stats.open_alerts} to decide)` : ''}</button>)}
+      <button className="cta" disabled={!!busy} onClick={() => act(() =>
+        api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }),
+        'Simulating…', 'Added 25 simulated transactions. Charts and alerts updated.')}>
+        {busy === 'Simulating…' ? 'Simulating…' : 'Simulate 25 transactions'}</button>
       <small><span className={`live-dot ${status.state}`}/>
         API {status.state}{status.ms != null ? ` · ${status.ms} ms` : ''}<br/>
         Demo data is synthetic. Model: {stats?.model || '…'}</small>
@@ -89,11 +103,12 @@ export default function App() {
         <span><span className={`live-dot ${status.state}`}/>Backend <b>{status.state}</b>
           {status.ms != null && <> · {status.ms} ms</>}</span>
         <span>Model <b>{stats?.model || '…'}</b></span>
-        <span>Open alerts <b>{stats?.open_alerts ?? '…'}</b></span>
+        <span>Alerts needing decision <b>{stats?.open_alerts ?? '…'}</b></span>
         <span className="muted">{status.at
           ? `Checked ${status.at.toLocaleTimeString('en-IN')}` : 'Checking…'}</span>
-        <button onClick={load} disabled={busy}>Refresh</button>
+        <button onClick={load} disabled={!!busy}>Refresh</button>
       </div>
+      {toast && <div className="toast" role="status">{toast}</div>}
       {error && <div className="alert-box" role="alert">{error}</div>}
       {!stats && !error && <div className="skeleton" aria-label="Loading"><div/><div/><div/></div>}
 
@@ -101,7 +116,7 @@ export default function App() {
         <h2>Overview</h2><p className="sub">Transactions scored by the model, alerts waiting for review.</p>
         <div className="cards">
           {[['Transactions scored', <Count value={stats.total_transactions} />],
-            ['Open alerts', <Count value={stats.open_alerts} />],
+            ['Alerts needing decision', <Count value={stats.open_alerts} />],
             ['Blocked amount', <Count value={stats.blocked_amount} format={inr} />],
             ['Avg risk score', <Count value={stats.avg_risk_score}
               format={v => v.toFixed(4)} />]]
@@ -125,8 +140,8 @@ export default function App() {
             <ul className="activity">{activity.map(a =>
               <li key={a.id}>{a.text}</li>)}</ul></section>
         </div>
-        {analytics && <section className="panel"><h3>By merchant</h3>
-          {analytics.merchants.slice(0, 6).map(m => <div className="bar-row" key={m.merchant}>
+        {analytics && <section className="panel"><h3>Transactions by merchant (all)</h3>
+          {analytics.merchants.map(m => <div className="bar-row" key={m.merchant}>
             <span>{m.merchant}</span>
             <div className="bar-track"><div className="bar merchant" style={{
               width: `${m.count / Math.max(1, analytics.merchants[0].count) * 100}%` }} /></div>
@@ -146,38 +161,50 @@ export default function App() {
                 <option key={m}>{m}</option>)}</select></label>
             <label>Velocity /1h<input type="number" min="0" value={form.velocity_1h}
               onChange={e => setForm({ ...form, velocity_1h: +e.target.value })} /></label>
+            <label>Distance km<input type="number" min="0" value={form.distance_km}
+              onChange={e => setForm({ ...form, distance_km: +e.target.value })} /></label>
+            <label>Card age days<input type="number" min="0" value={form.card_age_days}
+              onChange={e => setForm({ ...form, card_age_days: +e.target.value })} /></label>
+            <label>Failed attempts<input type="number" min="0" value={form.failed_attempts}
+              onChange={e => setForm({ ...form, failed_attempts: +e.target.value })} /></label>
             {[['country_mismatch','Country mismatch'],['new_device','New device'],['is_international','International']]
               .map(([k, label]) => <label key={k} className="check"><input type="checkbox" checked={form[k]}
                 onChange={e => setForm({ ...form, [k]: e.target.checked })} />{label}</label>)}
-            <button className="cta" disabled={busy}>Score transaction</button>
+            <button className="cta" disabled={!!busy}>{busy === 'Scoring…' ? 'Scoring…' : 'Score transaction'}</button>
           </form></section>
       </>}
 
       {tab === 'transactions' && <>
         <h2>Transactions</h2><p className="sub">Newest first. Select a row to see why it scored that way.</p>
         {selected?.explanation && <section className="panel explain">
-          <h3>Why tx #{selected.id} scored {selected.risk_score} ({selected.risk_level} → {selected.decision})</h3>
-          <p className="muted">Method: {selected.explanation.method} · model: {selected.explanation.model}</p>
+          <h3>Why tx #{selected.id} scored {fmtScore(selected.risk_score)} ({selected.risk_level} → {selected.decision})</h3>
+          <p className="muted">Top reasons from the {human(selected.explanation.model)} model.
+            Positive pushes risk up, negative pushes it down.</p>
           {selected.explanation.reasons.map(r => <div className="bar-row" key={r.feature}>
-            <span>{r.feature}</span><b className={r.contribution > 0 ? 'bad' : 'good'}>
+            <span>{human(r.feature)}</span><b className={r.contribution > 0 ? 'bad' : 'good'}>
             {r.contribution > 0 ? '+' : ''}{r.contribution}</b><span className="muted">value {r.value}</span></div>)}
         </section>}
         <div className="toolbar"><input aria-label="Search transactions" placeholder="Search merchant, card, risk…"
           value={query} onChange={e => setQuery(e.target.value)} />
+          {query && <button onClick={() => setQuery('')}>Clear</button>}
           <button onClick={() => { const rows = [['id','amount','merchant','card_last4','risk_score','risk_level','decision','source'],
-            ...txs.map(t => [t.id,t.amount,t.merchant,t.card_last4,t.risk_score,t.risk_level,t.decision,t.source])]
+            ...filtered.map(t => [t.id,t.amount,t.merchant,t.card_last4,fmtScore(t.risk_score),t.risk_level,t.decision,t.source])]
             const a = document.createElement('a')
             a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' }))
-            a.download = 'fraudshield-transactions.csv'; a.click() }}>Export CSV</button>
-          <button onClick={load}>Refresh</button></div>
+            a.download = 'fraudshield-transactions.csv'; a.click()
+            setToast(`Exported ${filtered.length} transaction(s) to fraudshield-transactions.csv`)
+            setTimeout(() => setToast(''), 4500) }}>Export CSV</button></div>
+        <p className="muted">Showing {filtered.length} of {stats?.total_transactions ?? txs.length} transactions
+          {query ? ` matching “${query}”` : ''} (newest {txs.length} loaded).</p>
+        {filtered.length === 0 && <p className="empty">No transactions match “{query}”. Clear the search to see all.</p>}
         <div className="table-wrap"><table><thead><tr><th>ID</th><th>Amount</th><th>Merchant</th>
           <th>Card</th><th>Score</th><th>Risk</th><th>Decision</th><th>Source</th></tr></thead>
-          <tbody>{txs.filter(t => !query || JSON.stringify(t).toLowerCase().includes(query.toLowerCase())).map(t => <tr key={t.id} onClick={() => act(async () =>
+          <tbody>{filtered.map(t => <tr key={t.id} onClick={() => act(async () =>
             setSelected(await api(`/api/transactions/${t.id}`)))} title="Click for explanation">
             <td>{t.id}</td><td>{inr(t.amount)}</td><td>{t.merchant}</td><td>••{t.card_last4}</td>
-            <td>{t.risk_score}</td><td><span className={`pill ${t.risk_level}`}>{t.risk_level}</span></td>
+            <td>{fmtScore(t.risk_score)}</td><td><span className={`pill ${t.risk_level}`}>{t.risk_level}</span></td>
             <td>{t.decision}</td><td>{t.source}</td></tr>)}</tbody></table></div>
-        <p className="muted">Select a row for its explanation.</p>
+        {!selected && <p className="muted">Select a row for its explanation.</p>}
       </>}
 
       {tab === 'alerts' && <>
@@ -185,28 +212,29 @@ export default function App() {
         {alerts.length === 0 && <p className="muted">No alerts yet. Simulate transactions to generate some.</p>}
         {alerts.map(a => <section className="panel alert-row" key={a.id}>
           <div><b>Alert #{a.id}</b> · tx #{a.transaction_id} · {inr(a.transaction?.amount)} ·
-            score {a.transaction?.risk_score} · <span className={`pill ${a.transaction?.risk_level}`}>
+            score {fmtScore(a.transaction?.risk_score)} · <span className={`pill ${a.transaction?.risk_level}`}>
             {a.transaction?.risk_level}</span> · status <b>{a.status}</b>
             {a.note && <div className="muted">{a.note}</div>}</div>
           <div className="row">{['investigating', 'resolved', 'dismissed'].map(s =>
-            <button key={s} disabled={busy || a.status === s} onClick={() => act(() =>
+            <button key={s} disabled={!!busy || a.status === s} onClick={() => act(() =>
               api(`/api/alerts/${a.id}`, { method: 'PATCH',
-                body: JSON.stringify({ status: s, note: `Marked ${s} from dashboard` }) }))}>{s}</button>)}</div>
+                body: JSON.stringify({ status: s, note: `Marked ${s} from dashboard` }) }),
+              'Updating…', `Alert #${a.id} marked ${s}.`)}>{s}</button>)}</div>
         </section>)}
       </>}
 
       {tab === 'model' && metrics && <>
         <h2>Model</h2>
         <p className="muted">{metrics.data}. Train {metrics.train_rows} / test {metrics.test_rows} rows,
-          fraud rate {metrics.fraud_rate}. Best model: <b>{metrics.best_model}</b> (by PR-AUC).</p>
+          fraud rate {metrics.fraud_rate}. Best model: <b>{human(metrics.best_model)}</b> (by PR-AUC). Note the trade-off: the best PR-AUC model can still miss more fraud (lower recall) than another model — check both columns.</p>
         <div className="table-wrap"><table><thead><tr><th>Model</th><th>Precision</th><th>Recall</th>
           <th>F1</th><th>PR-AUC</th></tr></thead><tbody>
           {Object.entries(metrics.models).map(([name, m]) => <tr key={name}>
-            <td>{name}{name === metrics.best_model ? ' ★' : ''}</td><td>{m.precision}</td>
-            <td>{m.recall}</td><td>{m.f1}</td><td>{m.pr_auc}</td></tr>)}</tbody></table></div>
+            <td>{human(name)}{name === metrics.best_model ? ' ★' : ''}</td><td>{Number(m.precision).toFixed(4)}</td>
+            <td>{Number(m.recall).toFixed(4)}</td><td>{Number(m.f1).toFixed(4)}</td><td>{Number(m.pr_auc).toFixed(4)}</td></tr>)}</tbody></table></div>
         <section className="panel rise"><h3>Model comparison</h3>
           <MetricBars models={metrics.models} best={metrics.best_model} /></section>
-        <section className="panel"><h3>Features</h3><p>{metrics.features.join(' · ')}</p></section>
+        <section className="panel"><h3>Features</h3><p>{metrics.features.map(human).join(' · ')}</p></section>
       </>}
 
       {tab === 'datasets' && <>
