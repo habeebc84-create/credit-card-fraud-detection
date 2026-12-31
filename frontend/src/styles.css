@@ -361,3 +361,10 @@ margin-top:10px;display:block}
 .extracted{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .chip{background:#0d2b26;border:1px solid #14b8a6;color:#99f6e4;border-radius:99px;
 padding:4px 12px;font-size:13px}
+
+/* Animated background layer */
+.bg-canvas{position:fixed;inset:0;z-index:0;pointer-events:none}
+.shell{position:relative;z-index:1}
+body{background:#0b0f14}
+aside{background:rgba(7,11,16,.88);backdrop-filter:blur(10px)}
+.card,.panel,.status-strip,.table-wrap{background:rgba(18,25,34,.92)}

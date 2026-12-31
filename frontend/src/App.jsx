@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Count, Donut, HourChart, MetricBars, ScoreTrend } from './charts.jsx'
 import { extractFromScreenshot } from './extract.js'
+import Background from './Background.jsx'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 const inr = n => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -121,7 +122,7 @@ export default function App() {
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
   }, 'Scoring…', 'Transaction scored — explanation below.') }
 
-  return <div className="shell">
+  return <><Background /><div className="shell">
     <aside>
       <div className="dock-brand"><h1>FraudShield</h1>
         <p>Real-Time Fraud Detection<br/>& Risk Intelligence</p></div>
@@ -467,5 +468,5 @@ export default function App() {
           </form>
         </section></div>}
     </main>
-  </div>
+  </div></>
 }
