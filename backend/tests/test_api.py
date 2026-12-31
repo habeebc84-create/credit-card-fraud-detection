@@ -46,3 +46,26 @@ def test_flow():
         assert metrics["best_model"] in metrics["models"]
         for m in metrics["models"].values():
             assert 0 <= m["pr_auc"] <= 1
+
+
+def test_features():
+    with TestClient(app) as c:
+        s = c.get("/api/settings").json()
+        assert 0 < s["thresholds"]["medium"] < s["thresholds"]["high"] <= 1
+        assert c.put("/api/settings", json={"high": 0.3, "medium": 0.5}).status_code == 422
+        ok = c.put("/api/settings", json={"high": 0.7, "medium": 0.4})
+        assert ok.status_code == 200
+        w = c.post("/api/watchlist", json={"kind": "card", "value": "9999",
+                                           "reason": "test card"})
+        assert w.status_code == 201, w.text
+        assert c.post("/api/watchlist", json={"kind": "card", "value": "99"}).status_code == 422
+        hit = c.post("/api/transactions", json={**LOW_RISK, "card_last4": "9999"}).json()
+        assert hit["risk_score"] >= 0.35, "watchlist must boost score"
+        assert c.delete(f"/api/watchlist/{w.json()['id']}").status_code == 200
+        assert c.delete("/api/watchlist/999999").status_code == 404
+        sysinfo = c.get("/api/system").json()
+        assert sysinfo["status"] == "ok" and sysinfo["counts"]["transactions"] > 0
+        audit = c.get("/api/audit").json()
+        assert any(a["action"] == "watchlist_hit" for a in audit)
+        filtered = c.get("/api/transactions?decision=block&limit=5").json()
+        assert all(t["decision"] == "block" for t in filtered)

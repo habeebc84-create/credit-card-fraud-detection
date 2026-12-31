@@ -22,7 +22,7 @@ function Bars({ data }) {
 
 export default function App() {
   const [tab, setTabState] = useState(() =>
-    ['overview','transactions','alerts','model','datasets'].includes(location.hash.slice(1))
+    ['overview','transactions','alerts','model','datasets','watchlist','settings','system'].includes(location.hash.slice(1))
       ? location.hash.slice(1) : 'overview')
   const setTab = t => { setTabState(t); history.replaceState(null, '', '#' + t) }
   const [stats, setStats] = useState(null)
@@ -37,6 +37,15 @@ export default function App() {
   const [busy, setBusy] = useState('')
   const [toast, setToast] = useState('')
   const [activity, setActivity] = useState([])
+  const [watchlist, setWatchlist] = useState([])
+  const [settings, setSettings] = useState(null)
+  const [system, setSystem] = useState(null)
+  const [audit, setAudit] = useState([])
+  const [dark, setDark] = useState(() => localStorage.getItem('fs-dark') === '1')
+  const [auto, setAuto] = useState(false)
+  const [riskFilter, setRiskFilter] = useState('all')
+  const [page, setPage] = useState(0)
+  const [wlForm, setWlForm] = useState({ kind: 'card', value: '', reason: '' })
   const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
     country_mismatch: true, new_device: true, velocity_1h: 9, distance_km: 7200,
@@ -45,12 +54,13 @@ export default function App() {
   const load = useCallback(async () => {
     const t0 = performance.now()
     try {
-      const [s, t, a, m, d, an, act2] = await Promise.all([
-        api('/api/stats'), api('/api/transactions?limit=200'),
+      const [s, t, a, m, d, an, act2, wl, se, sy, au] = await Promise.all([
+        api('/api/stats'), api('/api/transactions?limit=500'),
         api('/api/alerts?limit=200'), api('/api/model/metrics'),
-        api('/api/datasets'), api('/api/analytics'), api('/api/activity?limit=8')])
+        api('/api/datasets'), api('/api/analytics'), api('/api/activity?limit=8'),
+        api('/api/watchlist'), api('/api/settings'), api('/api/system'), api('/api/audit?limit=30')])
       setStats(s); setTxs(t); setAlerts(a); setMetrics(m); setDatasets(d); setAnalytics(an)
-      setActivity(act2); setError('')
+      setActivity(act2); setWatchlist(wl); setSettings(se); setSystem(sy); setAudit(au); setError('')
       setStatus({ state: 'online', ms: Math.round(performance.now() - t0), at: new Date() })
     } catch (e) {
       setStatus({ state: 'offline', ms: null, at: new Date() })
@@ -58,6 +68,10 @@ export default function App() {
     }
   }, [])
   useEffect(() => { load() }, [load])
+  useEffect(() => { document.body.classList.toggle('dark', dark)
+    localStorage.setItem('fs-dark', dark ? '1' : '0') }, [dark])
+  useEffect(() => { if (!auto) return
+    const id = setInterval(load, 15000); return () => clearInterval(id) }, [auto, load])
   useEffect(() => {
     const ping = async () => {
       const t0 = performance.now()
@@ -75,8 +89,9 @@ export default function App() {
       setTimeout(() => setToast(''), 4500) } }
     catch (e) { setError(e.message) } finally { setBusy('') } }
 
-  const filtered = txs.filter(t => !query ||
-    JSON.stringify(t).toLowerCase().includes(query.toLowerCase()))
+  const filtered = txs.filter(t => (riskFilter === 'all' || t.risk_level === riskFilter) &&
+    (!query || JSON.stringify(t).toLowerCase().includes(query.toLowerCase())))
+  const pageRows = filtered.slice(page * 25, page * 25 + 25)
   const scoreTx = e => { e.preventDefault(); act(async () => {
     const r = await api('/api/transactions', { method: 'POST', body: JSON.stringify(form) })
     setSelected(r); setTab('transactions')
@@ -86,13 +101,17 @@ export default function App() {
   return <div className="shell">
     <aside>
       <h1>FraudShield</h1><p>Real-Time Fraud Detection<br/>& Risk Intelligence</p>
-      {['overview', 'transactions', 'alerts', 'model', 'datasets'].map(t =>
+      {['overview', 'transactions', 'alerts', 'model', 'datasets', 'watchlist', 'settings', 'system'].map(t =>
         <button key={t} className={tab === t ? 'nav on' : 'nav'} onClick={() => setTab(t)}>
           {t[0].toUpperCase() + t.slice(1)}{t === 'alerts' && stats ? ` (${stats.open_alerts} to decide)` : ''}</button>)}
       <button className="cta" disabled={!!busy} onClick={() => act(() =>
         api('/api/simulate', { method: 'POST', body: JSON.stringify({ count: 25 }) }),
         'Simulating…', 'Added 25 simulated transactions. Charts and alerts updated.')}>
         {busy === 'Simulating…' ? 'Simulating…' : 'Simulate 25 transactions'}</button>
+      <div className="row side-toggles">
+        <button className="nav" onClick={() => setDark(!dark)}>{dark ? 'Light mode' : 'Dark mode'}</button>
+        <button className="nav" onClick={() => setAuto(!auto)}>{auto ? 'Auto-refresh on' : 'Auto-refresh off'}</button>
+      </div>
       <small><span className={`live-dot ${status.state}`}/>
         API {status.state}{status.ms != null ? ` · ${status.ms} ms` : ''}<br/>
         Demo data is synthetic. Model: {stats?.model || '…'}</small>
@@ -185,7 +204,11 @@ export default function App() {
             {r.contribution > 0 ? '+' : ''}{r.contribution}</b><span className="muted">value {r.value}</span></div>)}
         </section>}
         <div className="toolbar"><input aria-label="Search transactions" placeholder="Search merchant, card, risk…"
-          value={query} onChange={e => setQuery(e.target.value)} />
+          value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} />
+          <select aria-label="Risk filter" value={riskFilter}
+            onChange={e => { setRiskFilter(e.target.value); setPage(0) }}>
+            <option value="all">All risk</option><option value="low">Low</option>
+            <option value="medium">Medium</option><option value="high">High</option></select>
           {query && <button onClick={() => setQuery('')}>Clear</button>}
           <button onClick={() => { const rows = [['id','amount','merchant','card_last4','risk_score','risk_level','decision','source'],
             ...filtered.map(t => [t.id,t.amount,t.merchant,t.card_last4,fmtScore(t.risk_score),t.risk_level,t.decision,t.source])]
@@ -199,12 +222,17 @@ export default function App() {
         {filtered.length === 0 && <p className="empty">No transactions match “{query}”. Clear the search to see all.</p>}
         <div className="table-wrap"><table><thead><tr><th>ID</th><th>Amount</th><th>Merchant</th>
           <th>Card</th><th>Score</th><th>Risk</th><th>Decision</th><th>Source</th></tr></thead>
-          <tbody>{filtered.map(t => <tr key={t.id} onClick={() => act(async () =>
+          <tbody>{pageRows.map(t => <tr key={t.id} onClick={() => act(async () =>
             setSelected(await api(`/api/transactions/${t.id}`)))} title="Click for explanation">
             <td>{t.id}</td><td>{inr(t.amount)}</td><td>{t.merchant}</td><td>••{t.card_last4}</td>
             <td>{fmtScore(t.risk_score)}</td><td><span className={`pill ${t.risk_level}`}>{t.risk_level}</span></td>
             <td>{t.decision}</td><td>{t.source}</td></tr>)}</tbody></table></div>
         {!selected && <p className="muted">Select a row for its explanation.</p>}
+        <div className="row pager">
+          <button disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+          <span className="muted">Page {page + 1} of {Math.max(1, Math.ceil(filtered.length / 25))}</span>
+          <button disabled={(page + 1) * 25 >= filtered.length}
+            onClick={() => setPage(page + 1)}>Next</button></div>
       </>}
 
       {tab === 'alerts' && <>
@@ -244,6 +272,79 @@ export default function App() {
           <p className="muted">{d.rows.toLocaleString('en-IN')} rows · fraud {(d.fraud_rate * 100).toFixed(2)}% · {d.type} · target <code>{d.target}</code></p>
           <p>{d.best_for}</p><p className="muted">File: {d.file} · {d.licence}</p>
         </section>)}
+      </>}
+      {tab === 'watchlist' && <>
+        <h2>Watchlist</h2><p className="sub">Cards and merchants here get +0.35 risk score automatically.</p>
+        <section className="panel"><h3>Add to watchlist</h3>
+          <form className="form" onSubmit={e => { e.preventDefault(); act(async () => {
+            await api('/api/watchlist', { method: 'POST', body: JSON.stringify(wlForm) })
+            setWlForm({ kind: 'card', value: '', reason: '' })
+          }, 'Adding…', 'Added to watchlist.') }}>
+            <label>Type<select value={wlForm.kind}
+              onChange={e => setWlForm({ ...wlForm, kind: e.target.value })}>
+              <option value="card">Card (last 4)</option><option value="merchant">Merchant</option></select></label>
+            <label>Value<input required value={wlForm.value}
+              placeholder={wlForm.kind === 'card' ? '4242' : 'crypto'}
+              onChange={e => setWlForm({ ...wlForm, value: e.target.value })} /></label>
+            <label>Reason<input value={wlForm.reason}
+              onChange={e => setWlForm({ ...wlForm, reason: e.target.value })} /></label>
+            <button className="cta" disabled={!!busy}>Add</button>
+          </form></section>
+        {watchlist.length === 0 && <p className="empty">Watchlist is empty.</p>}
+        {watchlist.map(w => <section className="panel alert-row" key={w.id}>
+          <div><b>{w.kind}</b> · {w.value} {w.reason && <span className="muted">— {w.reason}</span>}</div>
+          <button disabled={!!busy} onClick={() => act(() =>
+            api(`/api/watchlist/${w.id}`, { method: 'DELETE' }),
+            'Removing…', 'Removed from watchlist.')}>Remove</button>
+        </section>)}
+      </>}
+
+      {tab === 'settings' && settings && <>
+        <h2>Settings</h2><p className="sub">{settings.note} Saved in the database.</p>
+        <section className="panel"><h3>Risk thresholds</h3>
+          <form className="form" onSubmit={e => { e.preventDefault(); act(() =>
+            api('/api/settings', { method: 'PUT', body: JSON.stringify(settings.thresholds) }),
+            'Saving…', 'Thresholds saved. New transactions use them.') }}>
+            <label>Block at score ≥ {settings.thresholds.high}
+              <input type="range" min="0.1" max="0.99" step="0.01" value={settings.thresholds.high}
+                onChange={e => setSettings({ ...settings, thresholds:
+                  { ...settings.thresholds, high: +e.target.value } })} /></label>
+            <label>Review at score ≥ {settings.thresholds.medium}
+              <input type="range" min="0.05" max="0.9" step="0.01" value={settings.thresholds.medium}
+                onChange={e => setSettings({ ...settings, thresholds:
+                  { ...settings.thresholds, medium: +e.target.value } })} /></label>
+            <button className="cta" disabled={!!busy}>Save thresholds</button>
+          </form>
+          <p className="muted">Lower thresholds catch more fraud but block more good customers. That trade-off is the core of fraud systems.</p>
+        </section>
+        <section className="panel"><h3>Appearance & refresh</h3>
+          <div className="row">
+            <button onClick={() => setDark(!dark)}>{dark ? 'Switch to light' : 'Switch to dark'}</button>
+            <button onClick={() => setAuto(!auto)}>{auto ? 'Stop auto-refresh' : 'Auto-refresh every 15s'}</button>
+          </div></section>
+      </>}
+
+      {tab === 'system' && system && <>
+        <h2>System</h2><p className="sub">Database, model and audit trail.</p>
+        <div className="cards">
+          {[['Database', system.database], ['Model', human(system.model)],
+            ['Uptime', `${Math.floor(system.uptime_seconds / 60)} min`],
+            ['API version', system.version]].map(([k, v]) =>
+            <div className="card" key={k}><span>{k}</span><strong className="small-strong">{v}</strong></div>)}
+        </div>
+        <section className="panel"><h3>Database tables</h3>
+          {Object.entries(system.counts).map(([k, v]) =>
+            <div className="bar-row" key={k}><span>{human(k)}</span><span className="muted">rows</span><b>{v}</b></div>)}
+          <p className="muted">{system.data_note} Tables: transactions, alerts, watchlist, settings, audit_log.
+            Local/Docker uses SQLite or PostgreSQL via DATABASE_URL.</p>
+          <p><a href={`${API}/docs`} target="_blank" rel="noreferrer">Open API documentation</a></p>
+        </section>
+        <section className="panel"><h3>Audit log</h3>
+          {audit.length === 0 && <p className="muted">No actions logged yet.</p>}
+          <ul className="activity">{audit.map(a =>
+            <li key={a.id}><b>{human(a.action)}</b> — {a.detail}
+              <span className="muted"> · {a.created_at ? new Date(a.created_at).toLocaleString('en-IN') : ''}</span></li>)}</ul>
+        </section>
       </>}
     </main>
   </div>

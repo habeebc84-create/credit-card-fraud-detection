@@ -63,3 +63,36 @@ class Alert(Base):
              for c in self.__table__.columns}
         d["transaction"] = self.transaction.to_dict() if self.transaction else None
         return d
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+
+
+class Watchlist(Base):
+    __tablename__ = "watchlist"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12), index=True)  # card | merchant
+    value: Mapped[str] = mapped_column(String(60), index=True)
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    def to_dict(self) -> dict:
+        return {c.name: (getattr(self, c.name).isoformat()
+                         if isinstance(getattr(self, c.name), datetime) else getattr(self, c.name))
+                for c in self.__table__.columns}
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    action: Mapped[str] = mapped_column(String(40), index=True)
+    detail: Mapped[str] = mapped_column(String(300), default="")
+
+    def to_dict(self) -> dict:
+        return {c.name: (getattr(self, c.name).isoformat()
+                         if isinstance(getattr(self, c.name), datetime) else getattr(self, c.name))
+                for c in self.__table__.columns}

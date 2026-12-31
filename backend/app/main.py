@@ -20,11 +20,13 @@ from sqlalchemy.orm import Session
 
 from .datasets import DATASETS
 from .ml import MERCHANT_RISK, Scorer, sample_transaction
-from .models import Alert, Base, SessionLocal, Transaction, engine
+from .models import Alert, AuditLog, Base, SessionLocal, Setting, Transaction, Watchlist, engine
 
 scorer: Scorer | None = None
 API_KEY = os.getenv("API_KEY", "")  # if set, writes require X-API-Key
 HIGH, MEDIUM = 0.70, 0.40
+STARTED = time.time()
+THRESHOLDS = {"high": HIGH, "medium": MEDIUM}
 
 
 @asynccontextmanager
@@ -33,6 +35,10 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     scorer = Scorer()  # trains + saves model on first run if missing
     with SessionLocal() as db:
+        for row in db.scalars(select(Setting)):
+            if row.key in THRESHOLDS:
+                try: THRESHOLDS[row.key] = float(row.value)
+                except ValueError: pass
         if db.scalar(select(func.count()).select_from(Transaction)) == 0:
             rng = np.random.default_rng(7)
             batch = [sample_transaction(rng) for _ in range(120)]
@@ -46,7 +52,7 @@ app = FastAPI(title="FraudShield API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware,
                    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173").split(","),
                    allow_origin_regex=r"https://fraudshield[a-z0-9-]*\.vercel\.app",
-                   allow_methods=["GET", "POST", "PATCH"], allow_headers=["Content-Type", "X-API-Key"])
+                   allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"], allow_headers=["Content-Type", "X-API-Key"])
 
 _hits: dict[str, deque] = defaultdict(deque)
 
@@ -101,12 +107,22 @@ class AlertPatch(BaseModel):
 
 
 def _level(score: float) -> tuple[str, str]:
-    return ("high", "block") if score >= HIGH else ("medium", "review") if score >= MEDIUM else ("low", "approve")
+    return ("high", "block") if score >= THRESHOLDS["high"] else ("medium", "review") if score >= THRESHOLDS["medium"] else ("low", "approve")
+
+
+def _audit(db: Session, action: str, detail: str = "") -> None:
+    db.add(AuditLog(action=action, detail=detail[:300]))
 
 
 def _persist(db: Session, tx: dict, source: str, score: float | None = None) -> Transaction:
     tx = {**tx, "merchant_risk": tx.get("merchant_risk", MERCHANT_RISK.get(tx["merchant"].lower(), 0.3))}
     score = scorer.score(tx) if score is None else score
+    hit = db.scalar(select(Watchlist).where(
+        ((Watchlist.kind == "card") & (Watchlist.value == str(tx.get("card_last4", "")))) |
+        ((Watchlist.kind == "merchant") & (Watchlist.value == tx["merchant"].lower()))))
+    if hit:
+        score = min(0.99, score + 0.35)
+        _audit(db, "watchlist_hit", f"{hit.kind} {hit.value} matched ({hit.reason})")
     level, decision = _level(score)
     row = Transaction(**{k: tx[k] for k in Transaction.__table__.columns.keys()
                          if k in tx and k not in ("id", "created_at")},
@@ -139,16 +155,25 @@ def stats(db: Session = Depends(get_db)):
 
 @app.get("/api/transactions")
 def list_transactions(risk: str | None = Query(default=None, pattern=r"^(low|medium|high)$"),
-                      limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
-    q = select(Transaction).order_by(Transaction.id.desc()).limit(limit)
-    if risk:
-        q = q.where(Transaction.risk_level == risk)
-    return [t.to_dict() for t in db.scalars(q)]
+                      decision: str | None = Query(default=None, pattern=r"^(approve|review|block)$"),
+                      source: str | None = Query(default=None, max_length=20),
+                      merchant: str | None = Query(default=None, max_length=40),
+                      min_amount: float | None = Query(default=None, ge=0),
+                      limit: int = Query(default=50, ge=1, le=500),
+                      offset: int = Query(default=0, ge=0), db: Session = Depends(get_db)):
+    q = select(Transaction).order_by(Transaction.id.desc())
+    if risk: q = q.where(Transaction.risk_level == risk)
+    if decision: q = q.where(Transaction.decision == decision)
+    if source: q = q.where(Transaction.source == source)
+    if merchant: q = q.where(Transaction.merchant == merchant.lower())
+    if min_amount is not None: q = q.where(Transaction.amount >= min_amount)
+    return [t.to_dict() for t in db.scalars(q.limit(limit).offset(offset))]
 
 
 @app.post("/api/transactions", status_code=201, dependencies=[Depends(require_key)])
 def create_transaction(tx: TxIn, db: Session = Depends(get_db)):
     row = _persist(db, tx.model_dump(), source="api")
+    _audit(db, "score_transaction", f"tx #{row.id} {row.merchant} score {row.risk_score:.4f} {row.decision}")
     db.commit()
     return {**row.to_dict(), "explanation": scorer.explain(row.to_dict())}
 
@@ -176,6 +201,7 @@ def patch_alert(alert_id: int, body: AlertPatch, db: Session = Depends(get_db)):
     if not alert:
         raise HTTPException(404, "Alert not found")
     alert.status, alert.note = body.status, body.note
+    _audit(db, "alert_update", f"alert #{alert.id} -> {body.status}")
     db.commit()
     return alert.to_dict()
 
@@ -186,6 +212,7 @@ def simulate(body: SimulateIn, db: Session = Depends(get_db)):
     batch = [sample_transaction(rng) for _ in range(body.count)]
     rows = [_persist(db, tx, source="simulate", score=sc)
             for tx, sc in zip(batch, scorer.score_many(batch))]
+    _audit(db, "simulate", f"{len(rows)} transactions simulated")
     db.commit()
     return {"created": len(rows),
             "high": sum(r.risk_level == "high" for r in rows),
@@ -229,5 +256,80 @@ def activity(limit: int = Query(default=20, ge=1, le=100), db: Session = Depends
     """Recent activity feed: newest transactions and alert state."""
     txs = db.scalars(select(Transaction).order_by(Transaction.id.desc()).limit(limit))
     return [{"id": t.id, "at": t.created_at.isoformat() if t.created_at else None,
-             "text": f"Transaction #{t.id} {t.merchant} scored {t.risk_score} ({t.risk_level}) via {t.source}"}
+             "text": f"Transaction #{t.id} {t.merchant} scored {t.risk_score:.4f} ({t.risk_level}) via {t.source}"}
             for t in txs]
+
+
+class SettingsIn(BaseModel):
+    high: float = Field(ge=0.05, le=0.99)
+    medium: float = Field(ge=0.01, le=0.98)
+
+
+@app.get("/api/settings")
+def get_settings():
+    return {"thresholds": THRESHOLDS,
+            "note": "Score >= high: block. Score >= medium: review. Below: approve."}
+
+
+@app.put("/api/settings", dependencies=[Depends(require_key)])
+def put_settings(body: SettingsIn, db: Session = Depends(get_db)):
+    if body.medium >= body.high:
+        raise HTTPException(422, "medium threshold must be below high threshold")
+    THRESHOLDS.update({"high": body.high, "medium": body.medium})
+    for k, v in THRESHOLDS.items():
+        db.merge(Setting(key=k, value=str(v)))
+    _audit(db, "settings_update", f"thresholds high={body.high} medium={body.medium}")
+    db.commit()
+    return {"thresholds": THRESHOLDS}
+
+
+class WatchlistIn(BaseModel):
+    kind: str = Field(pattern=r"^(card|merchant)$")
+    value: str = Field(min_length=1, max_length=60)
+    reason: str = Field(default="", max_length=200)
+
+
+@app.get("/api/watchlist")
+def list_watchlist(db: Session = Depends(get_db)):
+    return [w.to_dict() for w in db.scalars(select(Watchlist).order_by(Watchlist.id.desc()))]
+
+
+@app.post("/api/watchlist", status_code=201, dependencies=[Depends(require_key)])
+def add_watchlist(body: WatchlistIn, db: Session = Depends(get_db)):
+    value = body.value.strip().lower() if body.kind == "merchant" else body.value.strip()
+    if body.kind == "card" and not (value.isdigit() and len(value) == 4):
+        raise HTTPException(422, "card watchlist value must be the 4 last digits")
+    row = Watchlist(kind=body.kind, value=value, reason=body.reason)
+    db.add(row)
+    _audit(db, "watchlist_add", f"{body.kind} {value} {body.reason}")
+    db.commit()
+    return row.to_dict()
+
+
+@app.delete("/api/watchlist/{item_id}", dependencies=[Depends(require_key)])
+def delete_watchlist(item_id: int, db: Session = Depends(get_db)):
+    row = db.get(Watchlist, item_id)
+    if not row:
+        raise HTTPException(404, "Watchlist item not found")
+    _audit(db, "watchlist_remove", f"{row.kind} {row.value}")
+    db.delete(row)
+    db.commit()
+    return {"deleted": item_id}
+
+
+@app.get("/api/audit")
+def audit(limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
+    return [a.to_dict() for a in db.scalars(
+        select(AuditLog).order_by(AuditLog.id.desc()).limit(limit))]
+
+
+@app.get("/api/system")
+def system(db: Session = Depends(get_db)):
+    def count(model): return db.scalar(select(func.count()).select_from(model)) or 0
+    return {"status": "ok", "version": app.version, "model": scorer.model_name,
+            "uptime_seconds": round(time.time() - STARTED),
+            "database": engine.url.get_backend_name(),
+            "thresholds": THRESHOLDS,
+            "counts": {"transactions": count(Transaction), "alerts": count(Alert),
+                       "watchlist": count(Watchlist), "audit_log": count(AuditLog)},
+            "data_note": "Demo data is synthetic. Free hosting resets the database on redeploy."}
