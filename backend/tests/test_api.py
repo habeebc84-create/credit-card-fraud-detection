@@ -79,3 +79,19 @@ def test_important_anomaly():
         imp = c.get("/api/transactions?important=true&limit=5").json()
         assert imp and all(t["is_important"] for t in imp)
         assert c.get("/api/stats").json()["important_transactions"] >= 1
+
+
+def test_customers():
+    with TestClient(app) as c:
+        custs = c.get("/api/customers").json()
+        assert len(custs) >= 5 and custs[0]["transactions"] > 0
+        new = c.post("/api/customers", json={"name": "Test User", "city": "Chennai",
+                                             "card_last4": "5555"})
+        assert new.status_code == 201
+        cid = new.json()["id"]
+        tx = c.post("/api/transactions",
+                    json={**LOW_RISK, "customer_id": cid}).json()
+        assert tx["customer_id"] == cid and tx["customer_name"] == "Test User"
+        rows = c.get(f"/api/customers/{cid}/transactions").json()
+        assert rows and rows[0]["customer_name"] == "Test User"
+        assert c.get("/api/customers/999999/transactions").status_code == 404

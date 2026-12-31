@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from .datasets import DATASETS
 from .ml import MERCHANT_RISK, Scorer, sample_transaction
-from .models import Alert, AuditLog, Base, SessionLocal, Setting, Transaction, Watchlist, engine
+from .models import Alert, AuditLog, Base, Customer, SessionLocal, Setting, Transaction, Watchlist, engine
 
 scorer: Scorer | None = None
 API_KEY = os.getenv("API_KEY", "")  # if set, writes require X-API-Key
@@ -39,6 +39,9 @@ async def lifespan(_app: FastAPI):
         if cols and "is_important" not in cols:
             conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN is_important BOOLEAN DEFAULT 0")
             conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN anomaly_reasons VARCHAR(500) DEFAULT ''")
+        if cols and "customer_id" not in cols:
+            conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN customer_id INTEGER")
+            conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN customer_name VARCHAR(80) DEFAULT ''")
     scorer = Scorer()  # trains + saves model on first run if missing
     with SessionLocal() as db:
         for row in db.scalars(select(Setting)):
@@ -50,6 +53,25 @@ async def lifespan(_app: FastAPI):
             batch = [sample_transaction(rng) for _ in range(120)]
             for tx, sc in zip(batch, scorer.score_many(batch)):
                 _persist(db, tx, source="seed", score=sc)
+            db.commit()
+        if db.scalar(select(func.count()).select_from(Customer)) == 0:
+            seed_customers = [
+                Customer(name="Aarav Sharma", email="aarav@example.com", phone="+91 9000000001",
+                         city="Chennai", card_last4="4242"),
+                Customer(name="Priya Nair", email="priya@example.com", phone="+91 9000000002",
+                         city="Bengaluru", card_last4="1005"),
+                Customer(name="Rohan Mehta", email="rohan@example.com", phone="+91 9000000003",
+                         city="Mumbai", card_last4="7777"),
+                Customer(name="Sneha Reddy", email="sneha@example.com", phone="+91 9000000004",
+                         city="Hyderabad", card_last4="2020"),
+                Customer(name="Kiran Kumar", email="kiran@example.com", phone="+91 9000000005",
+                         city="Chennai", card_last4="9090"),
+            ]
+            db.add_all(seed_customers); db.flush()
+            rows = list(db.scalars(select(Transaction).order_by(Transaction.id)))
+            for i, row in enumerate(rows):
+                c = seed_customers[i % len(seed_customers)]
+                row.customer_id, row.customer_name = c.id, c.name
             db.commit()
     yield
 
@@ -101,6 +123,8 @@ class TxIn(BaseModel):
     failed_attempts: int = Field(default=0, ge=0, le=50)
     is_international: bool = False
     card_last4: str = Field(default="0000", pattern=r"^\d{4}$")
+    customer_id: int | None = None
+    customer_name: str = Field(default="", max_length=80)
 
 
 class SimulateIn(BaseModel):
@@ -173,6 +197,9 @@ def _persist(db: Session, tx: dict, source: str, score: float | None = None) -> 
         score = min(0.99, score + 0.35)
         _audit(db, "watchlist_hit", f"{hit.kind} {hit.value} matched ({hit.reason})")
     level, decision = _level(score)
+    if tx.get("customer_id") and not tx.get("customer_name"):
+        cust = db.get(Customer, tx["customer_id"])
+        if cust: tx["customer_name"] = cust.name
     reasons = _anomalies(db, tx, score, bool(hit))
     row = Transaction(**{k: tx[k] for k in Transaction.__table__.columns.keys()
                          if k in tx and k not in ("id", "created_at")},
@@ -389,5 +416,52 @@ def system(db: Session = Depends(get_db)):
             "database": engine.url.get_backend_name(),
             "thresholds": THRESHOLDS,
             "counts": {"transactions": count(Transaction), "alerts": count(Alert),
-                       "watchlist": count(Watchlist), "audit_log": count(AuditLog)},
+                       "watchlist": count(Watchlist), "audit_log": count(AuditLog), "customers": count(Customer)},
             "data_note": "Demo data is synthetic. Free hosting resets the database on redeploy."}
+
+
+class CustomerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    email: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=20)
+    city: str = Field(default="", max_length=60)
+    card_last4: str = Field(default="", pattern=r"^(\d{4})?$")
+
+
+@app.get("/api/customers")
+def list_customers(db: Session = Depends(get_db)):
+    out = []
+    for c in db.scalars(select(Customer).order_by(Customer.id)):
+        txs = select(Transaction).where(Transaction.customer_id == c.id)
+        out.append({**c.to_dict(),
+            "transactions": db.scalar(select(func.count()).select_from(
+                txs.subquery())) or 0,
+            "total_amount": round(float(db.scalar(
+                select(func.coalesce(func.sum(Transaction.amount), 0))
+                .where(Transaction.customer_id == c.id)) or 0), 2),
+            "important": db.scalar(select(func.count()).select_from(Transaction).where(
+                Transaction.customer_id == c.id,
+                Transaction.is_important.is_(True))) or 0,
+            "blocked": db.scalar(select(func.count()).select_from(Transaction).where(
+                Transaction.customer_id == c.id,
+                Transaction.decision == "block")) or 0})
+    return out
+
+
+@app.post("/api/customers", status_code=201, dependencies=[Depends(require_key)])
+def add_customer(body: CustomerIn, db: Session = Depends(get_db)):
+    row = Customer(**body.model_dump())
+    db.add(row)
+    _audit(db, "customer_add", body.name)
+    db.commit()
+    return row.to_dict()
+
+
+@app.get("/api/customers/{customer_id}/transactions")
+def customer_transactions(customer_id: int, limit: int = Query(default=100, ge=1, le=500),
+                          db: Session = Depends(get_db)):
+    if not db.get(Customer, customer_id):
+        raise HTTPException(404, "Customer not found")
+    return [t.to_dict() for t in db.scalars(
+        select(Transaction).where(Transaction.customer_id == customer_id)
+        .order_by(Transaction.id.desc()).limit(limit))]

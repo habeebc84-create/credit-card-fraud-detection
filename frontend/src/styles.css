@@ -386,3 +386,7 @@ flex-wrap:wrap;align-items:center}
 .pay-result.block{background:#3b1111;border:1px solid #f04438;color:#fecaca}
 .pay-result button{background:transparent;border:1px solid currentColor;color:inherit;
 border-radius:99px;padding:6px 14px;cursor:pointer;font:inherit}
+.customer-card h3{margin-bottom:4px}
+.cust-stats{gap:16px;margin:12px 0;flex-wrap:wrap}
+.customer-card button{background:#0d141d;color:#5eead4;border:1px solid #22303f;
+border-radius:99px;padding:8px 16px;cursor:pointer;font:inherit}

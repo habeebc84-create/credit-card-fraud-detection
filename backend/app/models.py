@@ -42,6 +42,8 @@ class Transaction(Base):
     source: Mapped[str] = mapped_column(String(20), default="api")  # api|simulate|kafka|seed
     is_important: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     anomaly_reasons: Mapped[str] = mapped_column(String(500), default="")
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), nullable=True, index=True)
+    customer_name: Mapped[str] = mapped_column(String(80), default="")
     alert: Mapped["Alert | None"] = relationship(back_populates="transaction", uselist=False)
 
     def to_dict(self) -> dict:
@@ -93,6 +95,22 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     action: Mapped[str] = mapped_column(String(40), index=True)
     detail: Mapped[str] = mapped_column(String(300), default="")
+
+    def to_dict(self) -> dict:
+        return {c.name: (getattr(self, c.name).isoformat()
+                         if isinstance(getattr(self, c.name), datetime) else getattr(self, c.name))
+                for c in self.__table__.columns}
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), index=True)
+    email: Mapped[str] = mapped_column(String(120), default="")
+    phone: Mapped[str] = mapped_column(String(20), default="")
+    city: Mapped[str] = mapped_column(String(60), default="")
+    card_last4: Mapped[str] = mapped_column(String(4), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     def to_dict(self) -> dict:
         return {c.name: (getattr(self, c.name).isoformat()

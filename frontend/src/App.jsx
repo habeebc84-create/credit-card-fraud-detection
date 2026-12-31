@@ -24,7 +24,7 @@ function Bars({ data }) {
 
 export default function App() {
   const [tab, setTabState] = useState(() =>
-    ['overview','transactions','alerts','model','datasets','watchlist','settings','system'].includes(location.hash.slice(1))
+    ['overview','transactions','alerts','customers','model','datasets','watchlist','settings','system'].includes(location.hash.slice(1))
       ? location.hash.slice(1) : 'overview')
   const setTab = t => { setTabState(t); history.replaceState(null, '', '#' + t) }
   const [stats, setStats] = useState(() => { try { return JSON.parse(localStorage.getItem('fs-stats')) } catch { return null } })
@@ -54,6 +54,9 @@ export default function App() {
   const [ocrPct, setOcrPct] = useState(null)
   const [pay, setPay] = useState({ to: '', upi: '', amount: 500, note: '', category: 'grocery' })
   const [payResult, setPayResult] = useState(null)
+  const [customers, setCustomers] = useState([])
+  const [custForm, setCustForm] = useState({ name: '', email: '', phone: '', city: '', card_last4: '' })
+  const [selCustomer, setSelCustomer] = useState(null)
   const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
   const [waking, setWaking] = useState(false)
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
@@ -65,11 +68,11 @@ export default function App() {
     const slow = setTimeout(() => setWaking(true), 3000)
     try {
       // Core first (5 calls) so the dashboard opens fast; tab data loads lazily.
-      const [s, t, a, an, act2] = await Promise.all([
+      const [s, t, a, an, act2, custs] = await Promise.all([
         api('/api/stats'), api('/api/transactions?limit=200'),
-        api('/api/alerts?limit=200'), api('/api/analytics'), api('/api/activity?limit=8')])
+        api('/api/alerts?limit=200'), api('/api/analytics'), api('/api/activity?limit=8'), api('/api/customers').catch(() => [])])
       clearTimeout(slow); setWaking(false)
-      setStats(s); setTxs(t); setAlerts(a); setAnalytics(an); setActivity(act2); setError('')
+      setStats(s); setTxs(t); setAlerts(a); setAnalytics(an); setActivity(act2); setCustomers(custs); setError('')
       try { localStorage.setItem('fs-stats', JSON.stringify(s)) } catch {}
       setStatus({ state: 'online', ms: Math.round(performance.now() - t0), at: new Date() })
     } catch (e) {
@@ -88,6 +91,7 @@ export default function App() {
       if (which === 'model' && !metrics) setMetrics(await api('/api/model/metrics'))
       if (which === 'datasets' && !datasets.length) setDatasets(await api('/api/datasets'))
       if (which === 'watchlist') setWatchlist(await api('/api/watchlist'))
+      if (which === 'customers') setCustomers(await api('/api/customers'))
       if (which === 'settings' && !settings) setSettings(await api('/api/settings'))
       if (which === 'system') { setSystem(await api('/api/system')); setAudit(await api('/api/audit?limit=30')) }
     } catch {}
@@ -130,7 +134,7 @@ export default function App() {
       <div className="dock-brand"><h1>FraudShield</h1>
         <p>Real-Time Fraud Detection<br/>& Risk Intelligence</p></div>
       <nav className="dock-nav" aria-label="Main">
-        {[['Main', ['overview', 'transactions', 'alerts']],
+        {[['Main', ['overview', 'transactions', 'alerts', 'customers']],
           ['Intelligence', ['model', 'datasets']],
           ['Admin', ['watchlist', 'settings', 'system']]].map(([group, items]) =>
           <div className="dock-group" key={group}><span className="dock-label">{group}</span>
@@ -138,7 +142,7 @@ export default function App() {
               onClick={() => setTab(t)}>
               <span className="dock-ico" aria-hidden="true">{{
                 overview: '◧', transactions: '⇄', alerts: '⚑', model: '◎',
-                datasets: '▦', watchlist: '◉', settings: '⚙', system: '▣'}[t]}</span>
+                datasets: '▦', watchlist: '◉', settings: '⚙', system: '▣', customers: '♟'}[t]}</span>
               {t[0].toUpperCase() + t.slice(1)}
               {t === 'alerts' && stats && <span className="dock-badge">{stats.open_alerts}</span>}
             </button>)}
@@ -270,10 +274,10 @@ export default function App() {
           {query ? ` matching “${query}”` : ''} (newest {txs.length} loaded).</p>
         {filtered.length === 0 && <p className="empty">No transactions match “{query}”. Clear the search to see all.</p>}
         <div className="table-wrap"><table><thead><tr><th>ID</th><th>Amount</th><th>Merchant</th>
-          <th>Card</th><th>Score</th><th>Risk</th><th>Decision</th><th>Source</th></tr></thead>
+          <th>Customer</th><th>Card</th><th>Score</th><th>Risk</th><th>Decision</th><th>Source</th></tr></thead>
           <tbody>{pageRows.map(t => <tr key={t.id} onClick={() => act(async () =>
             setSelected(await api(`/api/transactions/${t.id}`)))} title="Click for explanation">
-            <td>{t.id}</td><td>{inr(t.amount)}</td><td>{t.merchant}</td><td>••{t.card_last4}</td>
+            <td>{t.id}</td><td>{inr(t.amount)}</td><td>{t.merchant}</td><td>{t.customer_name || '—'}</td><td>••{t.card_last4}</td>
             <td>{fmtScore(t.risk_score)}</td><td><span className={`pill ${t.risk_level}`}>{t.risk_level}</span>
             {t.is_important && <span className="pill important" title={t.anomaly_reasons}>★ important</span>}</td>
             <td>{t.decision}</td><td>{t.source}</td></tr>)}</tbody></table></div>
@@ -302,6 +306,39 @@ export default function App() {
                 body: JSON.stringify({ status: s, note: `Marked ${s} from dashboard` }) }),
               'Updating…', `Alert #${a.id} marked ${s}.`)}>{s}</button>)}</div>
         </section>)}</div>
+      </>}
+
+      {tab === 'customers' && <>
+        <h2>Customers</h2><p className="sub">Customers and their transactions on the main website.</p>
+        <section className="panel"><h3>Add customer</h3>
+          <form className="form" onSubmit={e => { e.preventDefault(); act(async () => {
+            await api('/api/customers', { method: 'POST', body: JSON.stringify(custForm) })
+            setCustForm({ name: '', email: '', phone: '', city: '', card_last4: '' })
+            setCustomers(await api('/api/customers'))
+          }, 'Adding…', 'Customer added.') }}>
+            <label>Name<input required value={custForm.name}
+              onChange={e => setCustForm({ ...custForm, name: e.target.value })} /></label>
+            <label>Email<input type="email" value={custForm.email}
+              onChange={e => setCustForm({ ...custForm, email: e.target.value })} /></label>
+            <label>Phone<input value={custForm.phone}
+              onChange={e => setCustForm({ ...custForm, phone: e.target.value })} /></label>
+            <label>City<input value={custForm.city}
+              onChange={e => setCustForm({ ...custForm, city: e.target.value })} /></label>
+            <label>Card last 4<input pattern="[0-9]{4}" maxLength="4" value={custForm.card_last4}
+              onChange={e => setCustForm({ ...custForm, card_last4: e.target.value })} /></label>
+            <button className="cta" disabled={!!busy}>Add customer</button>
+          </form></section>
+        <div className="grid2">{customers.map(c =>
+          <section className="panel customer-card" key={c.id}>
+            <h3>{c.name}</h3>
+            <p className="muted">{c.city} · {c.email} · {c.phone} · card ••{c.card_last4}</p>
+            <div className="row cust-stats">
+              <span><b>{c.transactions}</b> tx</span><span>{inr(c.total_amount)}</span>
+              <span>★ {c.important} important</span><span>{c.blocked} blocked</span></div>
+            <button onClick={() => { setQuery(c.name); setPage(0); setTab('transactions') }}>
+              View transactions</button>
+          </section>)}</div>
+        {customers.length === 0 && <p className="empty">No customers yet. Add one above.</p>}
       </>}
 
       {tab === 'model' && metrics && <>
@@ -426,10 +463,17 @@ export default function App() {
                 amount: +pay.amount, hour: new Date().getHours(), merchant: pay.category,
                 country: 'IN', country_mismatch: false, new_device: false, velocity_1h: 1,
                 distance_km: 0, card_age_days: 365, failed_attempts: 0,
-                is_international: false, card_last4: form.card_last4 || '4242' }) })
+                is_international: false, card_last4: form.card_last4 || '4242',
+                customer_id: pay.customer_id || null, customer_name: pay.to }) })
               setPayResult({ ...r, to: pay.to || pay.upi || 'recipient' })
               setSelected(r)
             }, 'Sending…', 'Payment checked by FraudShield.') }}>
+              <label>Customer<select value={pay.customer_id || ''}
+                onChange={e => { const c = customers.find(x => x.id === +e.target.value)
+                  setPay({ ...pay, customer_id: c?.id || null, to: c?.name || pay.to }) }}>
+                <option value="">Walk-in / no customer</option>
+                {customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.city}</option>)}
+              </select></label>
               <label>To (name)<input required value={pay.to} placeholder="e.g. Swiggy"
                 onChange={e => setPay({ ...pay, to: e.target.value })} /></label>
               <label>UPI ID<input value={pay.upi} placeholder="name@okbank"
