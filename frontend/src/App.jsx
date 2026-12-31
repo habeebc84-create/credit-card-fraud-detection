@@ -25,7 +25,7 @@ export default function App() {
     ['overview','transactions','alerts','model','datasets','watchlist','settings','system'].includes(location.hash.slice(1))
       ? location.hash.slice(1) : 'overview')
   const setTab = t => { setTabState(t); history.replaceState(null, '', '#' + t) }
-  const [stats, setStats] = useState(null)
+  const [stats, setStats] = useState(() => { try { return JSON.parse(localStorage.getItem('fs-stats')) } catch { return null } })
   const [txs, setTxs] = useState([])
   const [alerts, setAlerts] = useState([])
   const [metrics, setMetrics] = useState(null)
@@ -47,27 +47,45 @@ export default function App() {
   const [page, setPage] = useState(0)
   const [wlForm, setWlForm] = useState({ kind: 'card', value: '', reason: '' })
   const [status, setStatus] = useState({ state: 'checking', ms: null, at: null })
+  const [waking, setWaking] = useState(false)
   const [form, setForm] = useState({ amount: 85000, hour: 2, merchant: 'crypto', country: 'US',
     country_mismatch: true, new_device: true, velocity_1h: 9, distance_km: 7200,
     card_age_days: 12, failed_attempts: 4, is_international: true, card_last4: '4242' })
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (attempt = 0) => {
     const t0 = performance.now()
+    const slow = setTimeout(() => setWaking(true), 3000)
     try {
-      const [s, t, a, m, d, an, act2, wl, se, sy, au] = await Promise.all([
-        api('/api/stats'), api('/api/transactions?limit=500'),
-        api('/api/alerts?limit=200'), api('/api/model/metrics'),
-        api('/api/datasets'), api('/api/analytics'), api('/api/activity?limit=8'),
-        api('/api/watchlist'), api('/api/settings'), api('/api/system'), api('/api/audit?limit=30')])
-      setStats(s); setTxs(t); setAlerts(a); setMetrics(m); setDatasets(d); setAnalytics(an)
-      setActivity(act2); setWatchlist(wl); setSettings(se); setSystem(sy); setAudit(au); setError('')
+      // Core first (5 calls) so the dashboard opens fast; tab data loads lazily.
+      const [s, t, a, an, act2] = await Promise.all([
+        api('/api/stats'), api('/api/transactions?limit=200'),
+        api('/api/alerts?limit=200'), api('/api/analytics'), api('/api/activity?limit=8')])
+      clearTimeout(slow); setWaking(false)
+      setStats(s); setTxs(t); setAlerts(a); setAnalytics(an); setActivity(act2); setError('')
+      try { localStorage.setItem('fs-stats', JSON.stringify(s)) } catch {}
       setStatus({ state: 'online', ms: Math.round(performance.now() - t0), at: new Date() })
     } catch (e) {
-      setStatus({ state: 'offline', ms: null, at: new Date() })
-      setError(`Backend not reachable at ${API} — it may be waking up (free tier, ~50s). Wait, then refresh. (${e.message})`)
+      clearTimeout(slow)
+      if (attempt < 6) {  // free backend waking (~50s): keep retrying, UI stays open
+        setWaking(true); setStatus({ state: 'checking', ms: null, at: new Date() })
+        setTimeout(() => load(attempt + 1), 10000)
+      } else {
+        setWaking(false); setStatus({ state: 'offline', ms: null, at: new Date() })
+        setError(`Backend not reachable — free server may still be waking. Tap Refresh. (${e.message})`)
+      }
     }
   }, [])
+  const loadTab = useCallback(async (which) => {
+    try {
+      if (which === 'model' && !metrics) setMetrics(await api('/api/model/metrics'))
+      if (which === 'datasets' && !datasets.length) setDatasets(await api('/api/datasets'))
+      if (which === 'watchlist') setWatchlist(await api('/api/watchlist'))
+      if (which === 'settings' && !settings) setSettings(await api('/api/settings'))
+      if (which === 'system') { setSystem(await api('/api/system')); setAudit(await api('/api/audit?limit=30')) }
+    } catch {}
+  }, [metrics, datasets, settings])
   useEffect(() => { load() }, [load])
+  useEffect(() => { loadTab(tab) }, [tab, loadTab])
   useEffect(() => { document.body.classList.toggle('dark', dark)
     localStorage.setItem('fs-dark', dark ? '1' : '0') }, [dark])
   useEffect(() => { if (!auto) return
@@ -85,7 +103,7 @@ export default function App() {
 
   const act = async (fn, label = 'Working…', done = '') => {
     setBusy(label)
-    try { await fn(); await load(); if (done) { setToast(done)
+    try { await fn(); await load(); await loadTab(tab); if (done) { setToast(done)
       setTimeout(() => setToast(''), 4500) } }
     catch (e) { setError(e.message) } finally { setBusy('') } }
 
@@ -119,7 +137,7 @@ export default function App() {
 
     <main>
       <div className="status-strip" role="status">
-        <span><span className={`live-dot ${status.state}`}/>Backend <b>{status.state}</b>
+        <span><span className={`live-dot ${status.state}`}/>Backend <b>{waking ? 'waking' : status.state}</b>
           {status.ms != null && <> · {status.ms} ms</>}</span>
         <span>Model <b>{stats?.model || '…'}</b></span>
         <span>Alerts needing decision <b>{stats?.open_alerts ?? '…'}</b></span>
@@ -128,6 +146,7 @@ export default function App() {
         <button onClick={load} disabled={!!busy}>Refresh</button>
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
+      {waking && <div className="alert-box wake" role="status">Waking the free server… first open can take ~50 seconds. This page will fill in automatically — no need to refresh.</div>}
       {error && <div className="alert-box" role="alert">{error}</div>}
       {!stats && !error && <div className="skeleton" aria-label="Loading"><div/><div/><div/></div>}
 
