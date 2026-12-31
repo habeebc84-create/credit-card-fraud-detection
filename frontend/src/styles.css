@@ -280,3 +280,4 @@ main{margin-left:228px;max-width:1240px}
 .toolbar{top:0}
 }
 @media(min-width:981px){main{width:calc(100% - 228px);box-sizing:border-box}}
+aside .cta{height:auto;min-height:44px;line-height:1.35;white-space:normal}

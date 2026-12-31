@@ -41,7 +41,7 @@ export default function App() {
   const [settings, setSettings] = useState(null)
   const [system, setSystem] = useState(null)
   const [audit, setAudit] = useState([])
-  const [dark, setDark] = useState(() => localStorage.getItem('fs-dark') === '1')
+  const [dark, setDark] = useState(() => localStorage.getItem('fs-dark') !== '0')
   const [auto, setAuto] = useState(false)
   const [riskFilter, setRiskFilter] = useState('all')
   const [page, setPage] = useState(0)
